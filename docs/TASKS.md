@@ -6,6 +6,48 @@ This file owns the current work queue and completion evidence. The
 dependency refresh. Superseded workflows in that archive are historical evidence.
 A task is complete only after its requirements and exit checks pass.
 
+## T89 — Refresh Python dependencies and patch JavaScript lint tools (2026-12-05)
+
+The maintainer upgraded 45 Python packages. All 97 package identities and their
+public sources are preserved. The staged lock includes newer versions of all
+three packages independently updated by T86. The checkout was fast-forwarded to
+`5794729` with the staged lock preserved byte for byte.
+
+The original commit hook found Node 26.12.0. The workstation's existing
+user-local tool links now select Node 26.13.0, npm 12.2.1 and pnpm 12.16.1.
+The Node archive SHA-256 and npm package integrity hashes were checked before
+activation. The default `make toolchain-check` passed.
+
+Validation used Python 3.15.2 and uv 0.13.13 in a disposable checkout with
+operator settings excluded. `uv lock --check --offline` resolved all 97
+packages, and frozen Python and JavaScript installs passed. `make eval-mock`
+passed 33 deterministic, 12 reading, 12 teaching and 4 adversarial cases.
+cfn-lint 1.61.0 accepted a valid synthetic CloudFormation template and rejected
+an invalid property value with E3030.
+
+`make check` passed 405 backend, 365 frontend and 11 toolchain tests, both
+builds, generated API contract comparison, credential scanning and template
+validation. The first `make audit` passed its Python check and reported five
+advisories in the JavaScript development dependencies. Three affected
+`cross-spawn` and two affected `minimatch`. The baseline production-only check
+(`pnpm audit --prod`) reported no known vulnerabilities.
+
+With maintainer approval, `pnpm update eslint typescript-eslint cross-spawn
+--no-save --lockfile-only` selected ESLint 10.16.0 and typescript-eslint
+8.74.0. Their dependency paths now use `cross-spawn` 7.1.2 and `minimatch`
+11.0.10. The frozen install passed the existing workspace policies, and the
+final `make audit` reported no known vulnerabilities in either ecosystem.
+`pnpm lint` passed with the updated tools.
+
+`make test-integration` passed all 467 tests on disposable SQLite databases.
+`make hooks-files-check` passed the applicable file hooks. With the final
+locks, `make build contracts-check secret-check infra-check` also passed.
+The web build retained its existing bundle-size warning.
+
+Changes are in `uv.lock`, `pnpm-lock.yaml`, `docs/DEPENDENCIES.md` and this
+record. Browser and container release suites, deployment and live-provider
+tests were outside this dependency publication.
+
 ## T88 — Reconcile all repository documentation (2026-10-29)
 
 **Status:** Complete. Documentation is reconciled and validated for the

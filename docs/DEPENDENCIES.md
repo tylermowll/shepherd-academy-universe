@@ -34,8 +34,12 @@ workbench. The later
 [T86 patch refresh](TASKS.md#t86--publish-the-maintainers-python-patch-updates-2026-10-29)
 changes opentelemetry-api **1.45.1 → 1.45.2**, Pydantic **2.14.1 → 2.14.2** and
 pydantic-core **2.50.1 → 2.50.2**, with all 97 package identities, declarations and
-runtime pins preserved. Its source/integration/mock/audit evidence applies to the
-published lock, not a new private deployment.
+runtime pins preserved. T86 records the source checks, integration tests, mock
+evaluations and audits for that October 29 lockfile.
+
+The [December 5 refresh](TASKS.md#t89--refresh-python-dependencies-and-patch-javascript-lint-tools-2026-12-05)
+updates 45 Python resolutions and the JavaScript lint dependencies that brought
+in the affected versions of `cross-spawn` and `minimatch`.
 
 The October 18 root lock refresh changes six dependency resolutions while
 preserving Python 3.15.0. [T54](TASKS.md#t54--publish-the-maintainers-python-lock-refresh-2026-10-18)
@@ -224,9 +228,9 @@ removed.
   retained 26.6.5 without a release-age bypass; a later refresh must recheck
   eligibility rather than treating this dated observation as a permanent pin.
   pnpm 12.16.1 and typescript-eslint 8.72.1 were eligible at that review.
-- **HEIF:** the app requires at least pillow-heif 1.8.1 and locks that version.
-  The October 11 release passed a Python 3.15 HEIF conversion and container
-  smoke check. Earlier temporary 1.8.0 results remain historical evidence.
+- **HEIF:** the app requires pillow-heif 1.8.1 or newer. The exact version is
+  recorded in [uv.lock](../uv.lock). The October 11 release passed a Python 3.15
+  HEIF conversion and container smoke check.
 
 [D001's refresh](DECISIONS.md#d001-floor-only-dependency-refresh-2026-10-11)
 records the dependency policy and compatibility decisions. A lock refresh must
