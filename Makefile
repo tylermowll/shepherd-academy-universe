@@ -1,5 +1,6 @@
 UV ?= uv
 PNPM ?= pnpm
+MOCK_REPORT_DIR ?= evals/reports
 ENV_FILE ?= $(if $(UV_ENV_FILE),$(UV_ENV_FILE),$(CURDIR)/.env)
 # Only operator commands load settings, through captured/redacted uv diagnostics.
 LOCAL_COMMAND = $(UV) run --locked --no-env-file python -m math_tutor.local_start --env-file "$(ENV_FILE)" --uv "$(UV)"
@@ -86,7 +87,11 @@ build:
 
 pre-commit-check: toolchain-check lock-check lint format-check typecheck test
 
-check: pre-commit-check build contracts-check secret-check infra-check
+check: pre-commit-check build contracts-check docs-check secret-check infra-check
+
+.PHONY: docs-check
+docs-check:
+	$(UV) run --locked --no-env-file python scripts/check-docs.py
 
 # Keep the application release gate local by default. Recursive invocations
 # preserve build-before-browser ordering even when the caller passes -j.
@@ -95,12 +100,12 @@ verify-local:
 	$(MAKE) check
 	$(MAKE) test-integration
 	$(MAKE) smoke-built
-	$(MAKE) eval-mock
+	$(MAKE) eval-mock MOCK_REPORT_DIR=test-results/evals
 	$(MAKE) audit
 
 smoke: build
 
-# CI already built the app in `check`; standalone `smoke` still builds first.
+# The caller of smoke-built supplies a matching build in this checkout.
 smoke smoke-built:
 	$(PNPM) smoke
 
@@ -125,23 +130,23 @@ infra-check:
 	$(UV) run --locked --no-env-file cfn-lint infra/aws/household.json
 
 eval-mock:
-	$(UV) run --locked --no-env-file python -m math_tutor.evaluation --fixtures evals/fixtures/rational-v1.json --output evals/reports/deterministic.json
+	$(UV) run --locked --no-env-file python -m math_tutor.evaluation --fixtures evals/fixtures/rational-v1.json --output "$(MOCK_REPORT_DIR)/deterministic.json"
 	$(MAKE) eval-reading-mock
 	$(MAKE) eval-teaching-mock
 	$(MAKE) eval-teaching-adversarial-mock
 
 eval-reading-mock:
-	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/reading-v1.json --output evals/reports/reading-mock.json
+	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/reading-v1.json --output "$(MOCK_REPORT_DIR)/reading-mock.json"
 
 eval-reading-live:
 	@test -n "$(PROVIDER)" || { echo "Set PROVIDER to an explicitly configured provider ID."; exit 1; }
 	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/reading-v1.json --output /tmp/shepherd-reading-live.json --live-provider "$(PROVIDER)" --authorize-synthetic-calls --max-calls $(if $(MAX_CALLS),$(MAX_CALLS),3)
 
 eval-teaching-mock:
-	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/teaching-v1.json --output evals/reports/teaching-mock.json
+	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/teaching-v1.json --output "$(MOCK_REPORT_DIR)/teaching-mock.json"
 
 eval-teaching-adversarial-mock:
-	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/teaching-adversarial-v2.json --output evals/reports/teaching-adversarial-mock.json
+	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/teaching-adversarial-v2.json --output "$(MOCK_REPORT_DIR)/teaching-adversarial-mock.json"
 
 eval-teaching-live:
 	$(UV) run --locked --no-env-file python -m math_tutor.reading_evaluation --fixtures evals/fixtures/teaching-v1.json --output /tmp/shepherd-teaching-live.json --live-active-tutor --authorize-synthetic-calls --max-calls $(if $(MAX_CALLS),$(MAX_CALLS),3)

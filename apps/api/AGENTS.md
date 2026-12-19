@@ -7,9 +7,9 @@ Apply the root instructions. Backend contracts that need particular care:
 - Public Pydantic schemas must be separate from private persistence/domain objects.
   Prove with serialization tests that expected answers and secrets cannot leak.
 - SQLite is the supported database (D004). Use SQLAlchemy/Alembic with Python's
-  sqlite3 driver. Test migrations and transactional invariants against temporary
-  on-disk databases with the production connection settings, not mocked SQL or
-  in-memory-only fixtures. Check the library version loaded by Python.
+  sqlite3 driver. On runtime changes, check `sqlite3.sqlite_version` in the
+  selected interpreter against `MIN_SQLITE_VERSION` in
+  [settings](src/math_tutor/settings.py).
 - Enable WAL, foreign keys on every connection, bounded lock waits, and explicit
   transaction control. Keep writes short; inference happens after commit. API and
   worker share one local directory on one host; no network-mounted database.
@@ -17,5 +17,6 @@ Apply the root instructions. Backend contracts that need particular care:
   relevant operation; an opaque UUID is not authorization.
 - Public API schema changes use `make contracts` to regenerate OpenAPI and frontend
   types, then `make contracts-check` to check drift.
-- For persistence changes, run the affected migration/rollback and integration
-  checks on disposable on-disk SQLite. No database daemon or Docker is required.
+- For persistence changes, test migrations, rollback and transaction behavior
+  on disposable on-disk SQLite with production connection settings. Run
+  `make test-integration` from the repo root. No database daemon or Docker is required.

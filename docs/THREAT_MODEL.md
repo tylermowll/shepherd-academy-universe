@@ -10,8 +10,8 @@ requirements; [ACCEPTANCE](ACCEPTANCE.md) tracks unfinished release checks.
 This model was reconciled with public source and recorded release evidence on
 October 29, 2026. The controls below describe implemented boundaries and existing
 tests, not a new penetration test or guarantee against arbitrary model output.
-T84's exact-image/private-release results and T86's later source/dependency checks
-have different scopes; [TASKS](TASKS.md) preserves their dates and limits.
+[TASKS](TASKS.md) distinguishes T84's private release from later source and
+package checks. The December 19 workflow review clarified two limits below.
 
 | Boundary              | Enforcement and evidence                                                                                                                                                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -35,6 +35,15 @@ have different scopes; [TASKS](TASKS.md) preserves their dates and limits.
 | Interrupted requests  | Browser session storage holds only request/learner IDs and request kind; receipt lookup enforces ownership, and resolution runs serially with acceptance; no work replay or stored authentication token                                       |
 | Deletion              | Immediate revocation/cancel, late-result discard, deletion journal with no learner content reapplied on restore                                                                                                                               |
 | Repository            | Private-path/key/token checks, locked dependency audits, no credentials or live learner fixtures                                                                                                                                              |
+
+Learner isolation does not prove authorship. The API also accepts administrators
+acting on managed learners' practice, even though the UI requires learner
+sign-in for Practice. See the [open decision](ACCEPTANCE.md#decisions-raised-by-the-independent-review).
+
+Keep phone QR links private. An unused link discloses the current activity text
+and processing destinations and permits photo preview and one submission.
+The receipt omits the text, interpretation and feedback. The link never grants
+account or history access.
 
 Host files use private permissions and should reside on an encrypted local
 volume. The three-character password minimum favors convenience and does not

@@ -12,11 +12,10 @@ receipt, not a new inspection of the running private installation.
 
 [T85](TASKS.md#t85--make-expensive-validation-local-first-2026-10-29) makes full
 validation local-first while retaining automatic source CI and explicit hosted
-full checks. [T86](TASKS.md#t86--publish-the-maintainers-python-patch-updates-2026-10-29)
-publishes three Python patch updates; they have fresh source/integration/mock/audit
-evidence but are not recorded as privately deployed. The agent-guidance and
-documentation refreshes do not change runtime behavior. Publishing current source
-does not replace the deployment's dependency set or its dated release evidence.
+full checks. Later changes include the
+[December 5 dependency fixes](TASKS.md#t89--refresh-python-dependencies-and-patch-javascript-lint-tools-2026-12-05)
+and [December 19 toolchain and workflow update](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19).
+Publishing these changes leaves the private deployment and its dated evidence intact.
 
 Continue the [release acceptance checklist](ACCEPTANCE.md#items-requiring-the-maintainer):
 review real tutoring through the actual app/worker, use physical phones and
@@ -52,8 +51,8 @@ Python commands run from the repository root using its `pyproject.toml`,
 `uv.lock`, `.python-version` and `.venv`; `apps/api` contains source, migrations and
 tests. Use the Makefile to install locked versions and run checks, including the shared
 CloudFormation validator. [DEPENDENCIES](DEPENDENCIES.md) records the current
-runtime pins and dated compatibility checks; cfn-lint 1.59.0's metadata includes
-Python 3.15, replacing the older upper-bound exception.
+runtime pins and compatibility checks. The shared validator supports the selected
+Python version.
 
 Full application releases require `make verify-local` and exact-candidate image
 checks in [RUNBOOK](RUNBOOK.md#local-release-validation). Documentation-only work

@@ -28,12 +28,13 @@ and [HANDOFF](docs/HANDOFF.md) for the source/deployment distinction and documen
 
 ## Start the app
 
-Use Git, GNU Make, Node **>=26.13.0**, pnpm **>=12.16.1** and uv **>=0.13.6**.
-uv installs Python **3.15.2** into the root `.venv` for the app and development
-tools, including CloudFormation validation. The root `pyproject.toml` and
-`uv.lock` define all Python dependencies. Minimum requirements allow newer stable
-tools; installer pins and lockfiles record the exact versions used. Compatibility
-exceptions are recorded in [DEPENDENCIES](docs/DEPENDENCIES.md).
+Use Git, GNU Make, uv **>=0.14.0** and Python **>=3.15.3**. Running
+`make bootstrap` lets uv select Python **3.15.3** for the root `.venv`,
+including the development and CloudFormation tools. No system Python upgrade
+is needed. For JavaScript, use Node **26.15.1** and pnpm **12.30.1** as in CI.
+The build accepts Node **>=26.13.0** and pnpm **>=12.16.1**. Prefer the
+current security patches. See [DEPENDENCIES](docs/DEPENDENCIES.md) for version
+selection, lockfiles and compatibility.
 
 For an existing nvm installation, select the repository's Node version and set
 the default for new terminals before installing pnpm:
@@ -41,8 +42,8 @@ the default for new terminals before installing pnpm:
 ```bash
 nvm install "$(cat .node-version)"
 nvm alias default "$(cat .node-version)"
-npm install --global npm@12.2.1
-npm install --global pnpm@12.16.1 --allow-scripts=pnpm
+npm install --global npm@12.2.3
+npm install --global pnpm@12.30.1 --allow-scripts=pnpm
 ```
 
 Use `nvm use default` in terminals that were already open.
@@ -245,9 +246,10 @@ an existing conversation draft first.
 
 Photos accept JPG, PNG, WebP, HEIC or HEIF up to **8 MiB**, including drag and drop.
 The server resizes them when needed, converts them to JPEG and removes metadata.
-The phone QR page needs no learner login and grants only temporary upload access.
-Before upload, it explains where the photo and extracted text will be processed.
-It shows an upload receipt; the computer shows the reading and feedback. If a photo reading
+Keep the phone QR link private. Anyone with the unused link can see the current
+activity text and send one photo without signing in. The page explains where
+the photo and extracted text will be processed. After upload the phone shows
+a receipt and the computer shows the reading and feedback. If a photo reading
 is rejected, the tutor can still discuss that report, clearly marked as uncertain.
 For a reference photo, ask what needs clarification, retake the photo, or edit
 the uncertain reading as text and use the corrected material to create practice.
@@ -288,7 +290,8 @@ The [Makefile](Makefile) is authoritative.
 | Command                                                                  | Purpose                                                                                                                              |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `make bootstrap`, `make hooks-install`                                   | Locked installation and local commit checks                                                                                          |
-| `make check`                                                             | Locks, lint, format, types, unit/component tests, builds, API consistency, secret scan and infrastructure checks                     |
+| `make check`                                                             | Locks, lint, format, types, unit/component tests, builds, API and documentation checks, secret scan and infrastructure checks        |
+| `make docs-check`                                                        | Tracked Markdown links and headings, skill names and descriptions, and Make targets in agent instructions                            |
 | `make verify-local`                                                      | All application release checks locally: file hygiene, source gates, integration, desktop/mobile browsers, mock evaluation and audits |
 | `make test-integration`                                                  | On-disk migration, ownership, recovery, policy and retention checks                                                                  |
 | `make smoke` / `make test-e2e`                                           | Build and run isolated desktop/mobile Chromium workflows                                                                             |
@@ -305,8 +308,10 @@ The [Makefile](Makefile) is authoritative.
 | `make backup OUTPUT=...`, `make restore INPUT=... OUTPUT=... LEDGER=...` | Native encrypted backup/restore with writes stopped                                                                                  |
 | `make demo`, `make seed-demo`                                            | Disposable restricted preview, or explicit empty demo database seed                                                                  |
 
-`make demo` uses public synthetic credentials `demo` /
-`synthetic-demo-password-only` and blocks tutoring and personal uploads.
+On the `make demo` learner sign-in screen, choose **Orbit** or **Delta**.
+For **Administrator sign-in**, choose **demo**. All three use the public
+synthetic password `synthetic-demo-password-only`. The demo blocks tutoring
+and personal uploads.
 Install the test browser with `pnpm exec playwright install --with-deps chromium`,
 or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to installed Chrome. Mobile emulation
 does not verify Safari or Chrome on a real phone.
@@ -314,7 +319,9 @@ does not verify Safari or Chrome on a real phone.
 Validation is local-first. After `make bootstrap` and installing the test browser,
 run `make verify-local` before a release and record its results against the exact
 source revision. It runs the existing checks in order, including the complete
-desktop/mobile suite with no retries. Container release checks are separate;
+desktop/mobile suite with no retries. The gate writes synthetic reports to
+`test-results/evals/`. Running `make eval-mock` directly refreshes the tracked
+snapshots in `evals/reports/`. Container release checks are separate;
 follow the [local image checks](docs/RUNBOOK.md#local-release-validation) before
 deploying a candidate. Keep builds sequential with integration/browser runs that
 use the generated web assets. For documentation-only changes, use relevant
@@ -341,6 +348,13 @@ documents; [SPECIFICATION](docs/SPECIFICATION.md) owns product requirements.
 Use original synthetic fixtures and record actual outcomes. [THREAT_MODEL](docs/THREAT_MODEL.md) describes boundaries and
 [evals/MANIFEST](evals/MANIFEST.md) records fixture provenance. Review public staged
 files individually; never blanket-add local configuration or data.
+
+If Git rejects a push with `fetch first`, fetch and compare both histories
+before retrying. For example, on a clean `main` working tree, use
+`git fetch origin main` and `git log --oneline --left-right HEAD...origin/main`.
+If both sides have commits, merge `origin/main`, reconcile any competing
+dependency updates and rerun the affected checks. Push normally after review.
+Never force-push shared history to resolve this rejection.
 
 [MIT licensed](LICENSE), as approved by the maintainer. Dependencies, model
 weights and third-party runtime artifacts retain their own licenses.

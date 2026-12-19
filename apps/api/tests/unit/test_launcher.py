@@ -5,12 +5,60 @@ import runpy
 import signal
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
 LAUNCHER = Path(__file__).resolve().parents[4] / "scripts" / "dev.py"
+
+
+@pytest.mark.parametrize("mode", ["private", "demo"])
+def test_synthetic_launcher_isolates_migrations_api_and_worker(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    launcher = LAUNCHER.with_name("serve-demo.py")
+    excluded = {
+        "SHEPHERD_OWNER_SOCKET",
+        "SHEPARD_SETUP_TOKEN",
+        "PROVIDER_CONFIG",
+        "ARBITRARY_PROVIDER_KEY",
+        "PHOTO_RETENTION_HOURS",
+        "HISTORY_RETENTION_DAYS",
+        "UV_ENV_FILE",
+    }
+    inherited = dict.fromkeys(
+        excluded | {"SESSION_SECRET", "DATABASE_URL", "MATH_TUTOR_DATA_DIR"}, "synthetic"
+    )
+    snapshots: list[dict[str, str]] = []
+
+    def capture(*args: object, env: Mapping[str, str] | None = None, **kwargs: object) -> Mock:
+        snapshots.append(dict(os.environ if env is None else env))
+        return Mock(poll=Mock(return_value=0))
+
+    monkeypatch.setattr(sys, "argv", [str(launcher), "--mode", mode])
+    monkeypatch.setattr(signal, "signal", Mock())
+    monkeypatch.setattr("alembic.command.upgrade", capture)
+    monkeypatch.setattr("math_tutor.adapters.db.engine.create_default_engine", Mock())
+    monkeypatch.setattr("math_tutor.published_library.import_library", Mock())
+    monkeypatch.setattr("math_tutor.demo.seed", Mock())
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    with (
+        patch.dict(os.environ, inherited, clear=True),
+        pytest.raises(SystemExit, match="A demo process stopped"),
+    ):
+        runpy.run_path(str(launcher), run_name="__main__")
+
+    migration, api, worker = snapshots
+    assert migration == api == worker
+    assert excluded.isdisjoint(api)
+    directory = Path(api["MATH_TUTOR_DATA_DIR"])
+    assert directory.is_absolute()
+    assert api["DATABASE_URL"] == f"sqlite+pysqlite:///{directory}/demo.sqlite3"
+    assert len(api["SESSION_SECRET"]) >= 32
+    assert api["APP_MODE"] == mode
+    assert api["ALLOW_CLOUD_INFERENCE"] == "false"
 
 
 @pytest.mark.parametrize(

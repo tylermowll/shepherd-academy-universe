@@ -4,9 +4,9 @@ This guide describes adapter support, connection setup and test limits. Check
 current selections in the installation's **Settings**; [TASKS](TASKS.md) records
 the last observed deployment.
 
-Documentation/source review on October 29, 2026 does not refresh live connection
-tests or provider agreements. T84 records the last private application release;
-T86's later Python lock update was published without deploying it. Historical
+Repository checks do not refresh live connection tests or provider agreements.
+T84 records the last private application release. Later dependency changes
+have separate validation in [TASKS](TASKS.md). Historical
 model selections and test results do not establish current eligibility, probe
 freshness or teaching quality for a chosen installation.
 

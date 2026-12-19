@@ -36,6 +36,7 @@ blob-report/
 .direnv/
 .envrc
 /config/providers.yaml
+/config/providers.yml
 /certs/
 /secrets/
 

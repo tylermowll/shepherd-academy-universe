@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtempDisposable } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,20 +43,15 @@ async function stop(child: ChildProcess) {
   }
 }
 
-async function installation() {
+function setupDirectory() {
+  return mkdtempDisposable(join(tmpdir(), "shepherd-browser-setup-"));
+}
+
+async function installation(directory: string) {
   // Only generated synthetic state is used. Never inspect the real operator's
   // .env or database, or print the generated setup token in test diagnostics.
-  const directory = await mkdtemp(join(tmpdir(), "shepard-browser-setup-"));
   const origin = `http://127.0.0.1:${await unusedPort()}`;
-  const environment = { ...process.env };
-  for (const name of [
-    "SESSION_SECRET",
-    "PROVIDER_CONFIG",
-    "UV_ENV_FILE",
-    "SHEPARD_SETUP_TOKEN",
-  ])
-    delete environment[name];
-  Object.assign(environment, {
+  const environment: NodeJS.ProcessEnv = {
     DATABASE_URL: `sqlite+pysqlite:///${join(directory, "data", "test.sqlite3")}`,
     MATH_TUTOR_DATA_DIR: join(directory, "data"),
     APP_PUBLIC_ORIGIN: origin,
@@ -64,7 +59,29 @@ async function installation() {
     APP_AUDIENCE: "mixed",
     ALLOW_CLOUD_INFERENCE: "false",
     UV_NO_ENV_FILE: "true",
-  });
+  };
+  // Only inherit what the native rebuild needs. Operator setup authority,
+  // provider credentials and retention overrides must stay out of the fixture.
+  for (const name of [
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "CI",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "PNPM_HOME",
+    "UV_CACHE_DIR",
+    "UV_PYTHON_INSTALL_DIR",
+    "UV_PROJECT_ENVIRONMENT",
+    "UV_OFFLINE",
+    "UV_PYTHON_DOWNLOADS",
+    "UV_LINK_MODE",
+  ]) {
+    const value = process.env[name];
+    if (value !== undefined) environment[name] = value;
+  }
   return {
     origin,
     async start() {
@@ -125,7 +142,8 @@ test("browser setup permission survives reload and API restart with expired anon
   context,
 }) => {
   test.setTimeout(120_000);
-  const app = await installation();
+  await using directory = await setupDirectory();
+  const app = await installation(directory.path);
   let running = await app.start();
   try {
     await page.goto(running.setupUrl());
@@ -167,7 +185,8 @@ test("a waiting update preserves first-account setup and refreshes only after si
   page,
 }) => {
   test.setTimeout(120_000);
-  const app = await installation();
+  await using directory = await setupDirectory();
+  const app = await installation(directory.path);
   const running = await app.start();
   try {
     await page.goto(app.origin);
@@ -225,7 +244,8 @@ for (const lostReceipt of [false, true]) {
     context,
   }) => {
     test.setTimeout(120_000);
-    const app = await installation();
+    await using directory = await setupDirectory();
+    const app = await installation(directory.path);
     let running = await app.start();
     try {
       expect(running.promptedForPassword()).toBe(false);

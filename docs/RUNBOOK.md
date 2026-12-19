@@ -24,8 +24,8 @@ it stops. `make start` supports loopback HTTP or a configured private HTTPS
 gateway; `make dev` is loopback-only, and `make serve` requires the gateway.
 Run native commands from the repository root. `make bootstrap` installs the
 locked root Python dependencies into `.venv`, including development and
-CloudFormation validation tools on the same Python 3.15.2 runtime selected by
-`.python-version`.
+CloudFormation validation tools on the Python 3.15.3 runtime selected by
+`.python-version`. The project requires Python `>=3.15.3` and uv `>=0.14.0`.
 `make dev-api` alone is a development API reload process;
 `make dev-web` alone is a frontend development server. Use the combined same-origin
 application for end-to-end practice. `/health/live` reports whether the API process
@@ -218,12 +218,16 @@ does not clear already-exported settings. Install the locked tools with
 `pnpm exec playwright install --with-deps chromium`, then run:
 
 ```bash
+(
+set -eu
 make verify-local
 docker build -f infra/docker/Dockerfile -t math-practice-tutor:ci .
-sh scripts/container-smoke.sh math-practice-tutor:ci
-trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 math-practice-tutor:ci
-trivy image --format cyclonedx --output /tmp/shepherd-sbom.json math-practice-tutor:ci
-docker image inspect --format '{{.Id}}' math-practice-tutor:ci
+image=$(docker image inspect --format '{{.Id}}' math-practice-tutor:ci)
+printf '%s\n' "$image"
+sh scripts/container-smoke.sh "$image"
+trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$image"
+trivy image --image-src docker --format cyclonedx --output /tmp/shepherd-sbom.json "$image"
+)
 ```
 
 Docker and Trivy must be installed locally. The checked-in `.dockerignore` admits

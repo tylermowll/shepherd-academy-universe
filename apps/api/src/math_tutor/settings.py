@@ -45,9 +45,7 @@ PLACEHOLDER_SECRETS = frozenset(
 )
 MIN_SESSION_SECRET_LENGTH = 32
 
-#: Lowest embedded SQLite accepted by setup and CI. Python 3.14.7 loads 3.53.1
-#: while current stable is 3.53.4; the justified exception is recorded under
-#: D001 and must be rechecked on the next tooling update.
+#: Check the library linked into Python. A standalone sqlite3 CLI can differ.
 MIN_SQLITE_VERSION = (3, 53, 1)
 
 _SQLITE_SCHEMES = frozenset({"sqlite", "sqlite+pysqlite"})

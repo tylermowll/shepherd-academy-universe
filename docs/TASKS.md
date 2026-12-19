@@ -6,6 +6,132 @@ This file owns the current work queue and completion evidence. The
 dependency refresh. Superseded workflows in that archive are historical evidence.
 A task is complete only after its requirements and exit checks pass.
 
+## T90 — Reconcile main, refresh toolchains and update agent workflows (2026-12-19)
+
+The maintainer requested a current online review, appropriate minimum versions,
+latest stable Python, resolution of a rejected push and publication to `main`.
+Scope covers SPECIFICATION sections 1, 3, 6, 9–10 and 13–16. No deployment or
+live inference was requested.
+
+### Reconciliation and implementation
+
+- `git fetch origin main` showed one unique commit on each side. The only
+  overlapping file was `uv.lock`. Compared to remote `f82bbf8`, local `68e8f0e`
+  advanced 31 common resolutions and replaced `six` with `tzdata`. Merge
+  `7f6e4d5` retained both parents, the maintainer's lock byte for byte and the
+  remote pnpm and documentation updates. The merge commit passed its project
+  hook. Subsequent `uv lock --offline` changed project requirements only.
+- Updated `.python-version`, `pyproject.toml`, `uv.lock`, `.node-version`,
+  `package.json`, `apps/web/package.json`, `pnpm-lock.yaml` and
+  `infra/docker/Dockerfile`. All 97 Python lock identities, versions and
+  sources from the maintainer's commit remain intact. The shared project uses
+  Python `>=3.15.3` and uv `>=0.14.0`. Direct runtime and development
+  requirements use minimums. D001 records the separate build backend bound.
+  Kept Node and pnpm engine compatibility and tested newer installer pins.
+- Revised root, API and web `AGENTS.md`, both repository `SKILL.md` files,
+  `implement-task/references/verification.md` and
+  `ui-ux-review/references/workflows.md`. Made skill selection explicit,
+  reduced repeated instructions, documented shared outputs and corrected stale
+  role, learning, library-level and model selection journeys.
+- Updated `Makefile`, `scripts/check-docs.py`, `.github/workflows/ci.yml`,
+  `.pre-commit-config.yaml` and `.gitignore`. Check local links, skill metadata
+  and agent Make references in source CI. Use the existing locked Markdown
+  parser as a direct development tool. Preserve tracked reports during routine
+  verification. Keep explicit dispatches independent, reuse shared setup,
+  verify the uv archive and limit image scanning to local Docker.
+- Isolated demo and setup fixtures from inherited operator settings in
+  `scripts/serve-demo.py` and `tests/smoke/setup.spec.ts`. The setup cases also
+  dispose of their synthetic directories after shutdown. Added two regression
+  cases to `apps/api/tests/unit/test_launcher.py`, corrected the stale SQLite
+  comment in `apps/api/src/math_tutor/settings.py` and asserted navigation
+  scrolling in `apps/web/tests/Tutor.test.tsx` where jsdom lacks layout.
+- Updated README and docs for SPECIFICATION, DECISIONS, DEPENDENCIES, RUNBOOK,
+  HANDOFF, ACCEPTANCE, PHONE_SETUP, PROVIDER_STATUS, THREAT_MODEL, TUTOR_EVALUATION
+  and TASKS. Clarified what an unused phone link reveals, the demo accounts
+  and which configuration governs different live evaluations. Kept the
+  existing administrator authorship decision open in ACCEPTANCE.
+
+### Primary sources reviewed December 19, 2026
+
+- [GPT-6.3 Astra guidance](https://developers.openai.com/api/docs/guides/latest-model),
+  [skill discovery](https://learn.chatgpt.com/docs/build-skills),
+  [AGENTS scope](https://learn.chatgpt.com/docs/agent-configuration/agents-md),
+  [parallel work](https://learn.chatgpt.com/docs/agent-configuration/subagents)
+  and [Agent Skills specification](https://agentskills.io/specification).
+  Applied the model reference to maintenance guidance only.
+- [CPython stable releases](https://www.python.org/downloads/source/),
+  [uv build backend](https://docs.astral.sh/uv/concepts/build-backend/),
+  [uv lock freshness](https://docs.astral.sh/uv/concepts/projects/sync/),
+  [Node release index](https://nodejs.org/dist/index.json),
+  [pnpm settings](https://pnpm.io/settings) and public PyPI/npm metadata.
+  Kept TypeScript 6.0.3 and 5.9.3 for the two peer constraints and retained the
+  WebLLM lock with its existing research artifacts. The updated lock selects
+  semver 6.3.2 and 7.8.6 after the [semver advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+  appeared during candidate review.
+- [GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
+  [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands),
+  [uv on GitHub Actions](https://docs.astral.sh/uv/guides/integration/github/),
+  [pre-commit local hooks](https://pre-commit.com/#repository-local-hooks)
+  and [GitHub section links](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#section-links).
+  Checked all six upstream action pins. Updated setup-node, pnpm/action-setup,
+  setup-uv and the Trivy CLI.
+
+### Verification
+
+Validation used public source and disposable synthetic fixtures with inherited
+operator settings excluded. The project `.venv` moved to managed Python 3.15.3.
+The system interpreter and shell defaults are unchanged.
+
+- `make bootstrap` and frozen installs passed with the existing Node 26.13.0
+  and pnpm 12.16.1 and with Node 26.15.1 and pnpm 12.30.1. The isolated current
+  tools used a checksum-verified Node archive and verified registry integrity
+  for npm 12.2.3 and pnpm. `uv lock --check --offline` and `make audit` passed.
+  A manifest comparison also confirmed unchanged Python source artifacts.
+- A disposable `make db` probe reported SQLite 3.55.0, WAL, foreign keys,
+  5000 ms busy timeout and FULL synchronous mode. cfn-lint 1.64.0 passed
+  the household template and valid synthetic JSON and YAML and rejected an
+  invalid bucket versioning status with E3030.
+- Both skills passed `quick_validate.py`. Independent read-only exercises
+  covered a focused reading-level copy review and an overlapping lock update
+  with publication. `make docs-check` caught three missing task anchors before
+  this entry was added. A disposable Git fixture passed valid links and
+  duplicate headings and rejected broken or untracked paths, unknown targets
+  and malformed skill frontmatter. Actionlint, Prettier, Ruff and mypy passed
+  for the relevant workflow, guidance and checker files.
+- `make eval-mock MOCK_REPORT_DIR=test-results/evals` preserved the tracked
+  snapshots. The first local count check assumed the deterministic report
+  had a `sample_size` key. Using its actual `cases` and `mock_vision` arrays
+  verified 33 deterministic and 30 mock vision cases. Reading, teaching and
+  adversarial reports passed 12, 12 and 4 cases with 36, 36 and 20 stages.
+- Verified Docker registry digests and Linux amd64 manifests. Compose config,
+  `docker build` and `sh scripts/container-smoke.sh` passed on final image
+  `sha256:a0720c38cd3b919cc3af4ca64aaf6236b297ee68ae4c3b114ef9e9a3717f228c`.
+  The non-root image passed Python, HEIF, cryptography, disabled-provider,
+  migration, 868-text import, worker, UI and setup checks. Trivy 0.77.0
+  reported zero HIGH/CRITICAL findings including unfixed issues, with the
+  December 19 database. The local CycloneDX SBOM has 52 components, SHA-256
+  `240fac139b2f0b7788d891d9dc0ebf713f5b6b257c30ae34a561663ad00dc1bc`.
+- In a disposable checkout, `make verify-local` passed 407 Python unit, 11
+  toolchain, 365 component and 467 SQLite integration tests, all 154 Chromium
+  cases (77 desktop and 77 mobile emulation, 24.4 minutes), mock evaluations
+  and both audits. A subsequent `make db` confirmed the settings above.
+  Vite still warns about the 675 kB minified main bundle.
+- The full run preceded the new docs check, mock report routing, setup fixture
+  cleanup and a scroll assertion. Application code and resolved packages were
+  unchanged. Two jsdom scroll warnings led to a focused assertion on the
+  requested scroll position. All 84 Tutor tests passed after that change.
+  `make hooks-files-check docs-check secret-check` passed on the staged files,
+  including 31 Markdown files and 413 local links.
+- In a second disposable checkout, the final `make check` passed without the
+  jsdom warnings. `pnpm exec playwright test tests/smoke/setup.spec.ts` passed
+  all eight desktop/mobile cases with synthetic invalid operator, provider and
+  retention settings inherited by the harness. No setup directories remained.
+  Repeated the mock checks in `test-results/evals` and verified no tracked
+  changes with `git diff --exit-code`. `git diff --cached --check` passed.
+- No deployment, manual full hosted run, live provider calls, model downloads,
+  physical device or assistive technology testing. The administrator authorship
+  issue remains a product decision. No permission changes were made.
+
 ## T89 — Refresh Python dependencies and patch JavaScript lint tools (2026-12-05)
 
 The maintainer upgraded 45 Python packages. All 97 package identities and their
@@ -551,6 +677,10 @@ actual browser zoom remain untested; Chromium mobile emulation and root-font
 resizing do not establish those behaviors or WCAG conformance.
 
 ## Current checkpoint
+
+T90 reconciles the December dependency updates and refreshes Python, developer
+guidance and validation workflows. Its local results are recorded above. T84
+remains the last recorded private deployment.
 
 T85 makes expensive validation local-first: automatic GitHub runs keep the source
 gate and audits, while integration/browser/evaluation and packaging require an

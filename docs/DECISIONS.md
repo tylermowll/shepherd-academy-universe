@@ -62,6 +62,22 @@ or type checking. Browser-model device interoperability remains unverified.
 [implementation history](history/TASKS.md) owns the actual refresh commands and
 results. Reassess exceptions on the next dependency update.
 
+## D001 build backend compatibility (2026-12-19)
+
+Keep minimum-only `>=` requirements for Python, the uv CLI and direct runtime
+and development dependencies. For the pre-1.0 build backend, require
+`uv_build>=0.14.0,<0.15`. A build frontend can resolve the backend independently
+of `uv.lock`. [Astral recommends an upper bound](https://docs.astral.sh/uv/concepts/build-backend/)
+to protect builds from incompatible changes. Review this constraint on uv minor
+upgrades and verify both wheel and source distribution builds.
+
+Exact installer selections can be newer than supported engine minimums.
+Lockfiles own package resolutions. [DEPENDENCIES](DEPENDENCIES.md) explains
+current compatibility choices, including the TypeScript peers. Vitest 5 and
+jest-dom 8 now pass strict type checking together. The managed Python update
+also moves the embedded SQLite above the historical floor without changing the
+database driver or invalidating existing installations.
+
 ## D002 — Local T00 completion (2026-09-06)
 
 **Historical staging decision.** T00 could finish with passing local locked
@@ -178,7 +194,8 @@ wheels, preserving actual dependency metadata and strict vulnerability scanning.
 The runtime has no shell or package manager and runs as UID/GID 10001. Operations
 use explicit Python/CLI entrypoints; dependency changes require rebuilding.
 Container checks exercise HEIF conversion, cryptography and absence of unused
-pip/setuptools. [DEPENDENCIES](DEPENDENCIES.md) owns current image pins.
+pip/setuptools. The [Dockerfile](../infra/docker/Dockerfile) owns current image
+pins and [DEPENDENCIES](DEPENDENCIES.md) explains compatibility.
 
 ## D008 — Bounded provider I/O and destination validation (2026-09-07)
 

@@ -1,7 +1,7 @@
-FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS web
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS web
 WORKDIR /src
-RUN npm install --global npm@12.2.1 \
-    && npm install --global pnpm@12.16.1 --allow-scripts=pnpm
+RUN npm install --global npm@12.2.3 \
+    && npm install --global pnpm@12.30.1 --allow-scripts=pnpm
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/package.json
 COPY tools/contracts/package.json tools/contracts/package.json
@@ -12,9 +12,9 @@ COPY scripts/build-pwa.mjs scripts/build-pwa.mjs
 RUN pnpm --filter @math-tutor/web build
 
 # uv supplies the standalone Python 3.15 runtime copied into the final image.
-FROM python:3.15.2-slim-bookworm@sha256:4e03260adeeebafccd084f3584e6b84823aba5651cfb53ef8a078ed441ddf9cd AS api
+FROM python:3.15.3-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS api
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_PYTHON_PREFERENCE=only-managed UV_LINK_MODE=copy
-RUN pip install --no-cache-dir uv==0.13.6
+RUN pip install --no-cache-dir uv==0.14.0
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 COPY apps/api/src apps/api/src
@@ -33,7 +33,7 @@ for installer in (runtime / "bin").glob("pip*"):
     installer.unlink()
 PYTHON
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:3ee00291cf386ec52a552e6a858d555debd74776eb4bfa53fa3df2cd6677515e
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=api /opt/python /opt/python
 COPY --from=api /app/.venv /app/.venv
 COPY --from=api /app/apps/api/src /app/apps/api/src

@@ -23,8 +23,9 @@ WAL-aware backup/isolated restore, private HTTPS, worker and exact served-asset
 checks. This is the last recorded observation, not a new inspection of the host.
 
 Subsequent CI, dependency and documentation updates have their own scope.
-In particular, T86's published Python lock refresh was not privately deployed;
-release-image results from T84 do not attest to those newer packages.
+See [T90](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19)
+for current source, fixture and package checks. Deployment receipts from T84
+cover only that earlier image.
 
 | Evidence                                                                                                               | Recorded result                                                                                                                                                                                                 | Limits                                                                                                                                                                                            |
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

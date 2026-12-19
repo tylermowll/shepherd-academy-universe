@@ -1,31 +1,20 @@
 ---
 name: implement-task
-description: Deliver a Shepherd Academy task from docs/TASKS.md. Use when implementing or continuing tracked work.
+description: Implement or resume a tracked Shepherd Academy task from docs/TASKS.md and record verification.
 ---
 
-# Deliver the tracked outcome
+# Deliver a tracked task
 
-Use the requested task's scope, affected SPECIFICATION contracts and exit checks.
-Read those sections as needed rather than loading task history or the whole spec.
-The maintainer's request authorizes the work; the task record is context, not an
-additional approval gate. Keep later user corrections in the active scope.
+Use the requested [TASKS](../../../docs/TASKS.md) entry, affected
+[SPECIFICATION](../../../docs/SPECIFICATION.md) sections and current maintainer
+instructions to identify the outcome and exit checks. Incorporate later corrections.
+A task entry does not require a separate plan approval or authorize unrelated work.
 
-Before editing, identify the affected behavior and useful evidence. Scale the
-plan to uncertainty: a small correction may need no written itinerary; a change
-across API, worker and UI needs a coherent slice with explicit acceptance cases.
-Keep unrelated backlog work separate.
+Match regression coverage to the behavior and its failure, ownership and policy
+boundaries. [Choose verification](references/verification.md) for the affected
+layers. Use the Makefile and the task's exit checks to judge completion.
 
-For behavior changes, cover the changed outcome and relevant failure, ownership
-or policy boundaries. Regenerate public API contracts when schemas change. Use
-real migrations and on-disk SQLite checks for persistence changes; D005 permits
-correcting initial migrations for disposable development data, not resetting a
-retained installation.
-
-Choose checks from [verification guidance](references/verification.md). The
-Makefile and the task's required gates define completion; the skill does not add
-new dependencies, mandatory test counts or a plan-approval checkpoint.
-
-Record actual changes, commands/results and remaining limits in
-[TASKS](../../../docs/TASKS.md). If something blocks completion, finish independent
-authorized work and identify the precise blocker and next bounded action. Do not
-present a partial result as a completed task.
+Record changed files, commands and results, failures and skipped checks in TASKS.
+If blocked, finish independent work and identify what remains and why. For a
+requested push, reconcile remote changes before publishing and verify the remote
+branch afterward. Record hosted checks separately from local results.

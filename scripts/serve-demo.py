@@ -24,7 +24,14 @@ def stop(_signum: int, _frame: object) -> None:
 
 signal.signal(signal.SIGTERM, stop)
 with tempfile.TemporaryDirectory(prefix="math-tutor-demo-") as temporary:
+    # Provider keys can have arbitrary names. Keep only runtime settings before
+    # migrations and both child launches, including in private-mode smoke tests.
+    runtime = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
+    os.environ.clear()
     os.environ.update(
+        runtime,
+        HOME=temporary,
+        MATH_TUTOR_DATA_DIR=temporary,
         DATABASE_URL=f"sqlite+pysqlite:///{temporary}/demo.sqlite3",
         SESSION_SECRET=secrets.token_urlsafe(48),
         APP_PUBLIC_ORIGIN=f"http://127.0.0.1:{args.port}",
@@ -32,9 +39,9 @@ with tempfile.TemporaryDirectory(prefix="math-tutor-demo-") as temporary:
         APP_AUDIENCE="mixed",
         ALLOW_CLOUD_INFERENCE="false",
     )
-    os.environ.pop("PROVIDER_CONFIG", None)
     from alembic import command
     from alembic.config import Config
+
     from math_tutor.adapters.db.engine import create_default_engine
     from math_tutor.demo import seed
     from math_tutor.published_library import import_library
@@ -64,9 +71,7 @@ with tempfile.TemporaryDirectory(prefix="math-tutor-demo-") as temporary:
                 cwd=ROOT,
             )
         )
-        children.append(
-            subprocess.Popen([sys.executable, "-m", "math_tutor.worker"], cwd=ROOT)
-        )
+        children.append(subprocess.Popen([sys.executable, "-m", "math_tutor.worker"], cwd=ROOT))
         while all(child.poll() is None for child in children):
             time.sleep(0.5)
         raise SystemExit("A demo process stopped unexpectedly.")

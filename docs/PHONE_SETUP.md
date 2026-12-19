@@ -176,14 +176,16 @@ in text. Request a next activity when ready; the tutor uses recent work and your
 setting for how much the tutor leads. It explains and uses different relevant
 examples rather than giving the current answer or finishing your homework.
 
-Links last two hours and accept one photo. Keep the phone page open while an
+Keep the QR private. Anyone with the unused link can see the current activity
+text and processing instructions. Links last two hours and accept one photo.
+After submission the phone shows a receipt without the activity text.
+Keep the phone page open while an
 upload is pending; its retry button resends the same photo without creating a
 second operation. If you reload or close it, rescan the original QR to check its
 receipt, or choose **New QR code** on the computer if it expired. A new link cancels
 the previous link. Signing out, revoking access, deleting data, changing
 processing settings, or finishing or changing the activity invalidates unused
-links. Links give no access to history, grading or administrator actions. Keep
-the QR private.
+links. Links give no access to history, grading or administrator actions.
 
 The photo selector sends the original to your computer for private image conversion
 before preview; the model receives only the submitted preview/crop. The current

@@ -13,5 +13,9 @@ semantic HTML and local assets.
   exclusions, explicit update handling and pending-work/unsent-draft guards.
 - Preserve accessible labels, keyboard behavior, focus and honest error/recovery
   states. Match component/browser coverage to the interaction being changed.
-- `make smoke` builds and runs isolated browser workflows; `make smoke-built`
-  reuses a matching build. Do not rebuild while tests are using the shared output.
+- Root `make smoke` builds and runs the [Playwright suite](../../playwright.config.ts).
+  `make smoke-built` and focused runs such as
+  `pnpm exec playwright test tests/smoke/practice-start.spec.ts` reuse a matching
+  build. Keep the fixture server isolated from operator settings. Serialize
+  runs that share ports and output, including the native setup journey that
+  rebuilds the app.

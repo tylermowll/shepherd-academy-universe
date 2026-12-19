@@ -13,8 +13,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # Exercise the same managed Python and embedded SQLite as the container.
+  UV_PYTHON_PREFERENCE: only-managed
+
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
+  # Supersede stale automatic checks without cancelling a requested validation.
+  group: checks-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,23 +27,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Check out source
+      - &checkout
+        name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install tested Node baseline
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &node
+        name: Install tested Node baseline
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Install pinned pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - &pnpm
+        name: Install pinned pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &uv
+        name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.6"
+          version: "0.14.0"
+          # SHA-256 of uv-x86_64-unknown-linux-gnu.tar.gz for this release.
+          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+          require-checksums: true
           enable-cache: false
-      - name: Install locked development dependencies
+      - &bootstrap
+        name: Install locked development dependencies
         run: make bootstrap
       - name: Check repository file hygiene
         run: make hooks-files-check
@@ -48,6 +61,7 @@ jobs:
         run: make db
         env:
           DATABASE_URL: sqlite+pysqlite:///${{ runner.temp }}/math-tutor-ci/test.sqlite3
+          ENV_FILE: ${{ runner.temp }}/math-tutor-ci/unused.env
       - name: Audit locked dependencies
         run: make audit
 
@@ -57,66 +71,65 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install tested Node baseline
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Install pinned pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.13.6"
-          enable-cache: false
-      - name: Install locked development dependencies
-        run: make bootstrap
-      - name: Build the application once for the full checks
+      - *checkout
+      - *node
+      - *pnpm
+      - *uv
+      - *bootstrap
+      - name: Build the application for integration and browser checks
         run: make build
       - name: Run on-disk SQLite integration tests
         run: make test-integration
       - name: Install smoke-test browser
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify built UI and API in a browser
+        id: smoke
         run: make smoke-built
       - name: Report synthetic browser failure context
-        if: failure()
+        if: failure() && steps.smoke.outcome == 'failure'
         run: |
           uv run --locked --no-env-file python - <<'PYTHON'
           from pathlib import Path
-          for path in Path("test-results").glob("*/error-context.md"):
-              print(path)
-              print(path.read_text()[:20000])
+          from secrets import token_hex
+          marker = token_hex(32)
+          print(f"::stop-commands::{marker}")
+          try:
+              for path in Path("test-results").glob("*/error-context.md"):
+                  print(path)
+                  print(path.read_text()[:20000])
+          finally:
+              print(f"::{marker}::")
           PYTHON
       - name: Evaluate original synthetic fixtures
-        run: make eval-mock
+        run: make eval-mock MOCK_REPORT_DIR=test-results/evals
 
   package:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_validation == true }}
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Both the scan and SBOM must use the locally built image.
+      TRIVY_IMAGE_SRC: docker
+      TRIVY_DISABLE_TELEMETRY: "true"
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - name: Validate the Compose deployment
         run: |
-          trap 'rm -f .env' EXIT
+          test ! -e .env
           touch .env
+          trap 'rm -f .env' EXIT
           docker compose -f infra/docker/compose.yaml config --quiet
       - name: Build the non-root release container
-        run: docker build -f infra/docker/Dockerfile -t math-practice-tutor:ci .
+        run: |
+          docker build -f infra/docker/Dockerfile -t math-practice-tutor:ci .
+          docker image inspect --format '{{.Id}}' math-practice-tutor:ci
       - name: Verify the packaged API, UI and worker
         run: sh scripts/container-smoke.sh math-practice-tutor:ci
       - name: Scan the release container
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           image-ref: math-practice-tutor:ci
           format: table
           exit-code: "1"

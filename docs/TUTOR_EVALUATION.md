@@ -44,14 +44,12 @@ violates the required format or passage rules. Passing these checks does not
 establish teaching quality. Fixture sources are recorded in
 [the manifest](../evals/MANIFEST.md).
 
-Committed reports are dated snapshots, not a claim that the current source was
-just evaluated. `make eval-mock` overwrites the named report files; review the
-diff before staging them, or retain fresh output separately when preserving
-historical evidence. T86 retained its new reports under `/tmp` and records the
-actual suite results in TASKS. The full local application gate,
-`make verify-local`, includes these mock suites after build, integration and
-browser checks. Ordinary hosted push checks do not run model evaluations; the
-full hosted path is an explicit manual opt-in.
+Committed reports are dated snapshots. Run `make eval-mock` directly to refresh
+them and review the diff before staging. To keep them intact, run
+`make eval-mock MOCK_REPORT_DIR=test-results/evals`. The full local gate and
+manual hosted validation use that ignored directory after browser checks.
+Playwright clears its results directory on the next run, so copy reports you
+need to retain first. Ordinary hosted push checks omit model evaluations.
 
 ## Authorized live commands
 
@@ -70,9 +68,13 @@ make eval-teaching-live
 Both default to `MAX_CALLS=3`. Use a multiple of three up to `MAX_CALLS=36` for
 complete cases from either current suite. Reports go to
 `/tmp/shepherd-reading-live.json` and `/tmp/shepherd-teaching-live.json`.
-`eval-reading-live` uses the named file-configured provider; `eval-teaching-live`
-uses the app's saved tutor without exporting its private settings.
-The provider's audience restrictions and the app's cloud policy apply to every selected fixture.
+`eval-teaching-live` uses the saved tutor, effective application policy and
+current connection tests. Named-provider runs (`eval-reading-live` and
+`eval-live`) use file configuration with environment defaults for audience
+and cloud permission. They do not consult saved Settings. Check the file
+policy and destination before authorizing any calls. The reading evaluator
+checks every selected fixture audience. The separate `eval-live` diagnostic
+uses the adult audience.
 
 There is no adversarial live Make target. The evaluator supports an explicitly
 authorized staged run through its CLI:

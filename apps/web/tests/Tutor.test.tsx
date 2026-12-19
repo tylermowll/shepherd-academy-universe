@@ -141,6 +141,9 @@ afterEach(() => {
 });
 
 it("recovers an unavailable initial session while keeping availability and saved sessions usable", async () => {
+  // jsdom has no layout. Verify the navigation request here and use Playwright for geometry.
+  const scrollTo = vi.fn();
+  vi.stubGlobal("scrollTo", scrollTo);
   const missingId = "911c9abc-4e8e-424d-a914-4338187ba00e";
   const saved = session([activity()]);
   window.history.replaceState(null, "", `/?page=practice#tutor=${missingId}`);
@@ -188,8 +191,14 @@ it("recovers an unavailable initial session while keeping availability and saved
   expect(
     continueSession.closest("article")!.querySelector("time"),
   ).toHaveAttribute("datetime", saved.created_at);
+  scrollTo.mockClear();
   fireEvent.click(continueSession);
   expect(await screen.findByLabelText("Your work or question")).toBeVisible();
+  expect(scrollTo).toHaveBeenCalledWith({
+    top: 0,
+    left: 0,
+    behavior: "instant",
+  });
   expect(window.location.hash).toBe(`#tutor=${sessionId}`);
   expect(
     fetcher.mock.calls.filter(([url]) =>

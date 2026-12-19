@@ -62,13 +62,12 @@ transaction; retrying the same request must not create another activity. This is
 separate from provider reasoning effort. Meta connections may explicitly select
 minimal/low/medium/high/xhigh; default omits the parameter. Other adapters
 reject non-default effort until their request formats support it. Persist
-selected effort in model-call and probe diagnostics, not reasoning text. Keep
-Practice as one chronological session conversation, with current activity
-instructions above a scrolling transcript of limited height and a message box
-in a stable position below. Use one Send action for work and questions. Group attachments, optional
-help and explicit next-activity choices in compact controls; put secondary
-material and session settings in a desktop side panel or mobile disclosure. Do
-not render internal successful activity-generation operations as learner chat.
+selected effort in model-call and probe diagnostics, not reasoning text.
+Keep the current activity and source alongside the chronological conversation
+on desktop and above it on narrow screens. Use one Send action for work and
+questions. Keep session controls above the workspace and progression after
+message entry, as detailed in [section 3](#3-learner-experience-and-customization).
+Do not render internal successful activity-generation operations as learner chat.
 
 ### First usable release
 
@@ -590,12 +589,13 @@ Do not use in-process FastAPI `BackgroundTasks` as the only record of required t
 
 ## 6. Technology stack and dependency policy
 
-Use current stable releases with documented compatibility exceptions and exact
-lockfiles. The maintainer requested minimum-only `>=` requirements for all
-direct dependencies and tools, including newer stable major versions, on October
-11, 2026. This supersedes the earlier LTS and bounded-range policy; see
-[D001's refresh](DECISIONS.md#d001-floor-only-dependency-refresh-2026-10-11).
-Record resolved versions and verification dates in `docs/DEPENDENCIES.md`.
+Use current stable releases with documented compatibility exceptions. Express
+supported runtimes, tools and direct application and development requirements
+as `>=` minima, including newer stable major versions. Keep exact package
+resolutions in lockfiles, compatibility decisions in [DEPENDENCIES](DEPENDENCIES.md)
+and dated verification in [TASKS](TASKS.md). See
+[D001](DECISIONS.md#d001-floor-only-dependency-refresh-2026-10-11) and its
+[build backend exception](DECISIONS.md#d001-build-backend-compatibility-2026-12-19).
 
 | Area              | Selected stack                                                                  | Constraint / reason                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -606,8 +606,8 @@ Record resolved versions and verification dates in `docs/DEPENDENCIES.md`.
 | Forms             | Semantic HTML forms; generated API types                                        | Backend remains validation authority                                                                        |
 | Mathematics       | KaTeX; backend exact arithmetic                                                 | HTML+MathML rendering, `trust: false`, bounded input                                                        |
 | PWA               | Explicit service worker; generated public asset manifest                        | Prompt before activating an update; cache public assets only                                                |
-| Backend           | Python >=3.15.2; FastAPI; Pydantic 2                                            | Managed Python 3.15.2; compatible HEIF lock                                                                 |
-| Python tooling    | uv; Ruff; mypy; cfn-lint                                                        | One root `pyproject.toml`, `uv.lock` and `.venv`; typed boundaries and checked validator compatibility      |
+| Backend           | Python >=3.15.3, FastAPI, Pydantic 2                                            | Managed Python 3.15.3 with compatible HEIF support                                                          |
+| Python tooling    | uv >=0.14.0, Ruff, mypy, cfn-lint                                               | One root `pyproject.toml`, `uv.lock` and `.venv` with checked validator compatibility                       |
 | Database          | SQLite; SQLAlchemy 2; stdlib sqlite3; Alembic                                   | Same on-disk engine/settings in development, tests and deployment; minimum runtime version recorded in D001 |
 | HTTP/model access | HTTPX2; boto3 for Bedrock                                                       | Maintained HTTP client; small explicit adapters; no mandatory universal AI framework                        |
 | Image handling    | Pillow; `pillow-heif`                                                           | Bounded raster decoding; EXIF orientation and metadata stripping                                            |
@@ -621,7 +621,11 @@ Toolchain selection and compatibility exceptions are recorded in
 package metadata and lockfiles; dated external references are not a claim that
 those releases remain the newest. [^S14][^S15][^S16][^S17][^S19]
 
-Do not put floating `latest` tags in release images or unbounded provider/model identifiers in a reproducible evaluation. Use reviewed minimum-only `>=` direct dependency requirements and commit exact transitive lockfiles; retain exact runtime installer versions and record image digests at release. Upstream peer and transitive constraints still apply. `uv sync --locked` must fail when project metadata and the lockfile disagree; `--frozen` skips that freshness check and is not a substitute for it. [^S22]
+Retain exact installer versions and image digests. Do not use floating `latest`
+release images or unbounded model identifiers in reproducible evaluations.
+Respect upstream peer and transitive constraints. Use `uv sync --locked` for
+lock freshness and `pnpm install --frozen-lockfile` for the workspace.
+uv's `--frozen` skips its freshness check. [^S22]
 
 If a selected library does not work with the baseline, demonstrate the incompatibility, choose the smallest supported adjustment, and record an architecture decision. Do not silently redesign the stack.
 
@@ -785,6 +789,10 @@ A single private deployment is the supported isolation unit. Every learner route
 must enforce the authenticated learner's ownership through backend queries, not
 merely possession of a UUID. Administrator-only exports cover managed learners;
 administrators use synthetic model probes rather than learner Practice.
+The [administrator authorship gap](ACCEPTANCE.md#decisions-raised-by-the-independent-review)
+remains open. The UI separates roles, but the API currently accepts an
+administrator acting on a managed learner's practice. Account ownership alone
+cannot establish who submitted saved work.
 
 Essential invariants:
 
@@ -850,11 +858,12 @@ Learner Practice and History require a learner sign-in (D013).
 ### Phone camera companion
 
 An authenticated owner may delegate one photo submission for the current problem
-to a phone without account sign-in. A two-hour opaque upload secret grants only
-bounded preview/upload and a content-free receipt, never session browsing or
-confirmation. Store only its hash and bind it to the issuing device session,
-problem and assignment version. The QR carries the secret in a fragment, not a
-server URL path/query; requests present it in a header. Generate QR images
+to a phone without account sign-in. An unused two-hour link shows the current
+activity text and processing disclosure and permits bounded preview and one
+photo submission. After upload it shows a content-free receipt. It never grants
+session browsing or confirmation. Store only the secret's hash and bind it to
+the issuing device session, problem and assignment version. The QR carries the
+secret in a fragment. Requests present it in a header. Generate QR images
 locally. Revalidate the issuing session, learner, problem, session state and
 provider policy before accepting bytes and again after decoding. A replacement
 link invalidates the previous link. Identical retries acknowledge one
@@ -1149,7 +1158,8 @@ The root [Python manifest](../pyproject.toml), [lockfile](../uv.lock) and
 `.python-version` own one Python 3.15 environment for application and development
 tools. Use the root Make targets; keep package source under `apps/api/src`.
 [D016](DECISIONS.md#d016--one-python-project-and-runtime-2026-10-17) records the
-consolidation and the checked CloudFormation validator compatibility exception.
+consolidation. Verify validator support against the installed distribution
+metadata and real CLI on each Python upgrade.
 
 [AGENTS.md](../AGENTS.md) defines repository working instructions and the
 [implementation skill](../.agents/skills/implement-task/SKILL.md) defines the
@@ -1165,16 +1175,18 @@ references only when relevant. Canonical repository skills live under
 relevant file. Keep one instruction source rather than competing copies. These
 files do not create runtime agents or grant application permissions.
 
-Scale planning and verification to affected behavior. Documentation-only changes
-use document/skill checks rather than adding application tests. Existing Make,
+Scale planning and verification to affected behavior. For documentation-only changes,
+use `make docs-check` and verify changed claims against their sources. Existing Make,
 commit-hook and release gates remain authoritative. Authorized local work with
 disposable synthetic fixtures needs no additional approval; authorization for
 publication, deployment or live inference remains specific to the requested task.
 
 Record commands actually run, failures and provider tests not run. Never remove
 assertions, weaken policy or rewrite requirements to conceal a failure. Assign
-non-overlapping files during parallel maintenance. The authorization and
-private-data rules in AGENTS apply to every task.
+non-overlapping edits and one owner for shared lockfiles, generated outputs and
+publication. Serialize builds with integration and browser tests using the same
+`apps/web/dist`. The authorization and private-data rules in AGENTS apply to
+every task.
 
 ## 15. Implementation roadmap
 
@@ -1211,12 +1223,18 @@ explicit opt-in actions.
 Validation is local-first to avoid repeating expensive work on GitHub runners.
 Automatic push/pull-request CI runs locked installation, repository file hygiene,
 `make check` (locks, lint/format, types, unit/component tests, builds, generated
-contracts, credential scan and infrastructure validation), the SQLite runtime
-probe and dependency audits. Its success attests only to that scope.
+contracts, local documentation links, skill metadata, credential scan and
+infrastructure validation), the SQLite runtime
+probe and dependency audits. Its success attests only to that scope. A new
+automatic run may supersede a previous run on its ref. Keep explicitly
+dispatched validations independent of that cancellation group.
 
 Full application release validation remains required: `make verify-local` runs
 file hygiene, source gates, on-disk SQLite integration tests, the complete
 desktop/mobile Playwright suite, mock evaluations and dependency audits locally.
+Keep routine validation reports outside tracked evaluation snapshots.
+Browser fixture launchers must isolate setup authority, provider configuration,
+retention and storage from operator settings before starting migrations or services.
 Record actual outcomes for the candidate revision in TASKS. Keep every ownership,
 authentication, retention, photo and recovery assertion; local execution does not
 waive coverage. Check the embedded SQLite runtime without a database service
