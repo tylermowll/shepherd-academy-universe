@@ -424,3 +424,73 @@ administrator sessions and issue a replacement session to the presenting
 browser. Keep the existing operator reset for forgotten passwords and
 administrator-managed learner resets. No anonymous web reset or extra
 administrator account is introduced.
+
+## D018 — Learner authority for private practice (2026-12-19)
+
+D013 gives administrators a separate learner login for studying. A single
+household and one trusted administrator simplify management, but managing an
+account does not establish who contributed a response. Letting the administrator
+use the same practice routes could change a learner's history, feedback and
+future learning context. The product has no assisted-submission workflow.
+
+Require the learner role for every private practice operation, including reads,
+then check the owner of each target. Keep the shared public catalog available
+to both signed-in roles. Keep management, audited export, deletion, eligibility
+enforcement and synthetic connection testing separate. The only unauthenticated
+photo flow requires an explicit capability from a still-authorized learner.
+Check its issuer even for links created by an older version.
+
+Revalidate the session and owner after external retrieval or decoding. Keep
+the network and decoder outside the SQLite write transaction. A competing
+upload may need the event loop to release its lock, so wait for the writer in
+a thread and close the transaction before returning a receipt. Charge one
+request against the mutation limit even when authorization is checked twice.
+
+Keep the schema and preserved history. Neither a password nor a delegated
+photo proves personal authorship. A later proxy-authoring feature would need
+a distinct permission, visible actor attribution, audit and evidence rules.
+
+Primary sources reviewed December 19, 2026 include the OWASP guidance on
+[function permissions](https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/),
+[object ownership](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)
+and [authorization tests](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+[RFC 9110 §15.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4)
+allows a 404 to avoid revealing another learner's resource. FastAPI
+[caches shared dependencies per request](https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/),
+so the second check explicitly reads fresh state. See also
+[SQLite transaction modes](https://www.sqlite.org/lang_transaction.html)
+and [SQLAlchemy transaction scope](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html).
+
+## D019 — Load the public shell and defer optional code (2026-12-19)
+
+The tutor requires a server. Installing every role, math renderer, QR encoder
+and font on first visit adds cost even for people who never use them. Splitting
+a file while eagerly caching every chunk would preserve most of that cost.
+Keep sign-in, Help, setup, immediate fragment scrubbing, navigation and update
+controls in the public entry. Use the existing React and Vite support for
+dynamic imports at role and feature boundaries. Keep a mounted workspace
+through Help and canceled account switches, then discard it on account change.
+Code splitting affects delivery only. All public asset URLs are discoverable.
+
+Precache the hashed HTML copy and the static JavaScript and CSS dependency
+graph from Vite's manifest. Use the HTTP cache for requested versioned assets.
+Revalidate the worker and entry HTML. Keep the default Vite warning and fail
+the production build above 320,000 raw shell bytes, about 1.28 seconds of body
+transfer at 2 Mbit/s before latency, execution and API calls. This measures
+what the native server can send without compression, including static imports
+even if a future build splits them further.
+
+A tab may outlive its asset version. Retain explicit update controls and local
+fallbacks on import failure. Keep formulas readable as escaped text until the
+renderer is available. Memoize unchanged formatted text within mounted React
+components to avoid work during typing and polling without retaining learner
+text in a shared cache.
+
+Primary sources reviewed December 19, 2026 include React's
+[lazy loading](https://react.dev/reference/react/lazy) and
+[memoization](https://react.dev/reference/react/memo), Vite's
+[manifest](https://vite.dev/guide/backend-integration.html) and
+[load error behavior](https://vite.dev/guide/build.html#load-error-handling),
+[KaTeX safety options](https://katex.org/docs/security),
+[Chrome's precaching guidance](https://developer.chrome.com/docs/workbox/precaching-dos-and-donts)
+and [RFC 8246 on immutable responses](https://www.rfc-editor.org/rfc/rfc8246.html).

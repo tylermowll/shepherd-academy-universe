@@ -17,6 +17,7 @@ from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
 from test_workflows import client, learner_ids, sign_in_learner
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.engine import create_engine_for_url
@@ -410,7 +411,7 @@ async def test_cloud_policy_explicit_consent_env_ceiling_and_audience(
 
 @pytest.mark.anyio
 async def test_worker_refresh_uses_saved_key_and_rejects_pending_work_after_key_change(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await add(adult, api_key_action="replace", api_key=KEY)
     record_probes(engine)
@@ -423,12 +424,12 @@ async def test_worker_refresh_uses_saved_key_and_rejects_pending_work_after_key_
         return MockProvider().complete(request)
 
     monkeypatch.setattr(worker, "complete", complete)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
     assert seen == [KEY]
-    second = await tutor_session(adult)
-    work = await activity(adult, second)
+    second = await tutor_session(student)
+    work = await activity(student, second)
     assert (
         await adult.put(
             BASE + "/connections/local",
@@ -442,8 +443,8 @@ async def test_worker_refresh_uses_saved_key_and_rejects_pending_work_after_key_
         job = db.scalar(select(Job).where(Job.submission_id == UUID(work["operations"][0]["id"])))
         assert job is not None and job.state == "failed"
     assert (await select_role(adult, expected="local")).status_code == 200
-    third = await tutor_session(adult)
-    await activity(adult, third)
+    third = await tutor_session(student)
+    await activity(student, third)
     assert worker.run_once(engine)
     assert seen == [KEY, KEY + "-new"]
 
@@ -681,7 +682,7 @@ async def test_provider_http_failure_status_survives_safe_probe_translation(
 
 @pytest.mark.anyio
 async def test_meta_effort_persists_reaches_probes_and_worker_and_invalidates_readiness(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ALLOW_CLOUD_INFERENCE", "true")
     body = connection(
@@ -727,7 +728,7 @@ async def test_meta_effort_persists_reaches_probes_and_worker_and_invalidates_re
         for test in saved["recent_tests"]
     )
     await activate_both(adult)
-    await activity(adult, await tutor_session(adult))
+    await activity(student, await tutor_session(student))
     assert worker.run_once(engine)
     assert purposes == ["generate", "review", "read", "generate"]
     with Session(engine) as db:

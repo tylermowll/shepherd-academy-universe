@@ -213,18 +213,18 @@ async def test_age_correction_preserves_password_session_and_saved_work(
     adult: AsyncClient, engine: Engine, eligibility: str
 ) -> None:
     row = await create(adult)
-    session_id, problem = await start(adult, row["id"])
-    completed = await send(adult, problem, "I compared the equal-sized parts.")
-    assert worker.run_once(engine)
-    with Session(engine) as db:
-        learner = db.get(Learner, UUID(row["id"]))
-        assert learner
-        old_hash = learner.password_hash
-        # Exercise adult -> minor/unknown as well as minor -> adult.
-        learner.eligibility = "minor" if eligibility == "adult" else "adult"
-        db.commit()
     async with client(engine) as browser:
         assert (await login(browser, "River", PASSWORD)).status_code == 200
+        session_id, problem = await start(browser)
+        completed = await send(browser, problem, "I compared the equal-sized parts.")
+        assert worker.run_once(engine)
+        with Session(engine) as db:
+            learner = db.get(Learner, UUID(row["id"]))
+            assert learner
+            old_hash = learner.password_hash
+            # Exercise adult -> minor/unknown as well as minor -> adult.
+            learner.eligibility = "minor" if eligibility == "adult" else "adult"
+            db.commit()
         changed = await adult.patch(
             f"/api/v1/admin/learners/{row['id']}/account",
             json={"alias": "River", "eligibility": eligibility},
@@ -311,36 +311,45 @@ async def test_age_change_stops_pending_work_and_discards_late_results(
         json={"alias": "River", "eligibility": "adult"},
     )
     assert changed.status_code == 200
-    session_id, problem = await start(adult, row["id"])
     other = await create(adult, "Sky")
-    _, other_problem = await start(adult, other["id"])
     assert (
         await adult.patch(
             f"/api/v1/admin/learners/{other['id']}/account",
             json={"alias": "Sky", "eligibility": "adult"},
         )
     ).status_code == 200
-    await adult_only_tutor(adult, engine, monkeypatch)
-    pending = await send(adult, problem, "A synthetic pending explanation.")
-    # Saving the same age group must leave existing requests untouched.
-    assert (
-        await adult.patch(
+    async with client(engine) as browser, client(engine) as other_browser:
+        assert (await login(browser, "River", PASSWORD)).status_code == 200
+        assert (await login(other_browser, "Sky", PASSWORD)).status_code == 200
+        session_id, problem = await start(browser)
+        _, other_problem = await start(other_browser)
+        await adult_only_tutor(adult, engine, monkeypatch)
+        pending = await send(browser, problem, "A synthetic pending explanation.")
+        # Saving the same age group must leave existing requests untouched.
+        assert (
+            await adult.patch(
+                f"/api/v1/admin/learners/{row['id']}/account",
+                json={"alias": "River", "eligibility": "adult"},
+            )
+        ).status_code == 200
+        assert (await read_problem(browser, session_id))["operations"][0]["status"] == "queued"
+        claim = worker.claim(engine) if phase == "prepared" else None
+        if phase == "prepared":
+            assert claim is not None
+        prepared = worker.prepare(engine, claim) if claim else None
+        # The other learner's queued work must be preserved by the correction.
+        other_pending = await send(other_browser, other_problem, "Another learner's explanation.")
+        changed = await adult.patch(
             f"/api/v1/admin/learners/{row['id']}/account",
-            json={"alias": "River", "eligibility": "adult"},
+            json={"alias": "River", "eligibility": eligibility},
         )
-    ).status_code == 200
-    assert (await read_problem(adult, session_id))["operations"][0]["status"] == "queued"
-    claim = worker.claim(engine) if phase == "prepared" else None
-    if phase == "prepared":
-        assert claim is not None
-    prepared = worker.prepare(engine, claim) if claim else None
-    # The other learner's queued work must be preserved by the correction.
-    other_pending = await send(adult, other_problem, "Another learner's explanation.")
-    changed = await adult.patch(
-        f"/api/v1/admin/learners/{row['id']}/account",
-        json={"alias": "River", "eligibility": eligibility},
-    )
-    assert changed.status_code == 200
+        assert changed.status_code == 200
+        blocked = await browser.post(
+            "/api/v1/tutor/sessions",
+            json={"learner_id": row["id"], "topic": "Scientific evidence"},
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert blocked.status_code == 422 and blocked.json()["code"] == "audience_blocked"
     if claim and prepared:
         late_result = MockProvider().complete(prepared.request)
         assert worker.finish(engine, claim, late_result, prepared.source) is False
@@ -353,12 +362,6 @@ async def test_age_change_stops_pending_work_and_discards_late_results(
         assert submission and submission.status == "canceled" and submission.safe_error
         assert submission.text == "A synthetic pending explanation."
         assert untouched and untouched.status == "queued"
-    blocked = await adult.post(
-        "/api/v1/tutor/sessions",
-        json={"learner_id": row["id"], "topic": "Scientific evidence"},
-        headers={"Idempotency-Key": str(uuid4())},
-    )
-    assert blocked.status_code == 422 and blocked.json()["code"] == "audience_blocked"
 
 
 @pytest.mark.anyio
@@ -368,18 +371,20 @@ async def test_correcting_age_to_adult_allows_the_existing_account_to_use_adult_
     row = await create(adult)
     await adult_only_tutor(adult, engine, monkeypatch)
     body = {"learner_id": row["id"], "topic": "Scientific evidence"}
-    blocked = await adult.post(
-        "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": str(uuid4())}
-    )
-    assert blocked.status_code == 422 and blocked.json()["code"] == "audience_blocked"
-    assert (
-        await adult.patch(
-            f"/api/v1/admin/learners/{row['id']}/account",
-            json={"alias": "River", "eligibility": "adult"},
+    async with client(engine) as browser:
+        assert (await login(browser, "River", PASSWORD)).status_code == 200
+        blocked = await browser.post(
+            "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": str(uuid4())}
         )
-    ).status_code == 200
-    allowed = await adult.post(
-        "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": str(uuid4())}
-    )
-    assert allowed.status_code == 201, allowed.text
-    assert allowed.json()["learner_id"] == row["id"]
+        assert blocked.status_code == 422 and blocked.json()["code"] == "audience_blocked"
+        assert (
+            await adult.patch(
+                f"/api/v1/admin/learners/{row['id']}/account",
+                json={"alias": "River", "eligibility": "adult"},
+            )
+        ).status_code == 200
+        allowed = await browser.post(
+            "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": str(uuid4())}
+        )
+        assert allowed.status_code == 201, allowed.text
+        assert allowed.json()["learner_id"] == row["id"]

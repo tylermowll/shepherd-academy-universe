@@ -6,7 +6,7 @@ import {
   materialInput,
   openLearningPreferences,
 } from "./support";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import {
   createActivity,
   createLearner,
@@ -24,16 +24,19 @@ test("same-origin entry renders without external requests, templates, or overflo
 }) => {
   const errors: string[] = [];
   const external: string[] = [];
+  const assets: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/assets/")) assets.push(url.pathname);
     if (url.origin !== "http://127.0.0.1:4173") {
       external.push(url.origin);
       await route.abort();
     } else await route.continue();
   });
   expect((await request.get("/health/ready")).status()).toBe(200);
-  await page.goto("/");
+  const entry = await page.goto("/");
+  expect(entry?.headers()["cache-control"]).toBe("no-cache");
   await expect(page).toHaveTitle("Learner sign-in · Shepherd Academy Universe");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Learner sign-in",
@@ -51,6 +54,60 @@ test("same-origin entry renders without external requests, templates, or overflo
   ).toBe(true);
   expect(errors).toEqual([]);
   expect(external).toEqual([]);
+  expect(assets.join("\n")).not.toMatch(
+    /AdultPanel|Tutor|PhotoCode|InlineMath|KaTeX/,
+  );
+  const script = await page.locator("script[type=module]").getAttribute("src");
+  const response = await request.get(script!);
+  expect(response.headers()["cache-control"]).toBe(
+    "public, max-age=31536000, immutable",
+  );
+  expect(await response.text()).not.toContain("/admin/");
+  expect((await request.get("/sw.js")).headers()["cache-control"]).toBe(
+    "no-cache",
+  );
+});
+
+test("a workspace request can see revocation before the sign-out receipt", async ({
+  page,
+}) => {
+  let holdList!: (route: Route) => void;
+  const list = new Promise<Route>((resolve) => {
+    holdList = resolve;
+  });
+  await page.route("**/api/v1/admin/learners", holdList);
+  await login(page);
+  const roster = await list;
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+  const path = "**/api/v1/auth/logout";
+  await page.route(
+    path,
+    (route) =>
+      route.fulfill({ status: 403, json: { detail: "Sign-out denied." } }),
+    { times: 1 },
+  );
+  await signOut.click();
+  await expect(page.getByRole("alert")).toContainText("Sign-out denied.");
+  await expect(signOut).toBeEnabled();
+
+  let holdLogout!: (route: Route) => void;
+  const logout = new Promise<Route>((resolve) => {
+    holdLogout = resolve;
+  });
+  await page.route(path, holdLogout);
+  await signOut.click();
+  const pending = await logout;
+  // Commit the real revocation but withhold its response from the page.
+  expect((await pending.fetch()).status()).toBe(200);
+  const rejected = page.waitForResponse("**/api/v1/admin/learners");
+  await roster.continue();
+  expect((await rejected).status()).toBe(401);
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Learner sign-in",
+  );
+  await expect(page.getByText(/Your session ended/)).toHaveCount(0);
+  await expect(signOut).toHaveCount(0);
 });
 
 test("persisted tutoring survives disconnect and reload, then logout clears private content", async ({
@@ -129,7 +186,34 @@ test("offline shell does not cache private work or replace tutoring with templat
   });
   expect(cached.length).toBeGreaterThan(0);
   expect(cached.every((path) => path.startsWith("/assets/"))).toBe(true);
+  const shell = cached.filter((path) => path.startsWith("/assets/app-shell-"));
+  expect(shell).toHaveLength(1);
+  const initial = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("script[src], link[href]"))
+      .map((node) => node.getAttribute("src") ?? node.getAttribute("href"))
+      .filter((path) => path?.startsWith("/assets/")),
+  );
+  expect(cached.sort()).toEqual([...shell, ...initial].sort());
   await context.setOffline(false);
+});
+
+test("a missing workspace chunk preserves sign-out and permits a manual reload", async ({
+  page,
+}) => {
+  const chunk = "**/assets/Tutor-*.js";
+  await page.route(chunk, (route) => route.abort());
+  await login(page, "Orbit");
+  await expect(page.getByRole("alert")).toContainText(
+    "Could not load this workspace",
+  );
+  await expect(
+    page.getByRole("button", { name: "Sign out", exact: true }),
+  ).toBeVisible();
+  await page.unroute(chunk);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Start learning", exact: true }),
+  ).toBeVisible();
 });
 
 test.describe("without JavaScript", () => {
@@ -179,11 +263,24 @@ test("learner password sign-in on a second browser is isolated and revocable", a
   page,
   browser,
 }) => {
+  const management: string[] = [];
+  page.on("request", (request) => management.push(request.url()));
   await login(page);
   const alias = await createLearner(page, false);
+  expect(management.some((url) => url.includes("/assets/AdultPanel-"))).toBe(
+    true,
+  );
+  expect(management.join("\n")).not.toMatch(
+    /\/assets\/(Tutor|PhotoCode|InlineMath|KaTeX)/,
+  );
+  const history = await page.request.get("/api/v1/tutor/sessions");
+  expect(history.status()).toBe(403);
+  expect(history.headers()["cache-control"]).toBe("no-store");
   const device = await browser.newContext();
   try {
     const learner = await device.newPage();
+    const learning: string[] = [];
+    learner.on("request", (request) => learning.push(request.url()));
     await login(learner, alias);
     await navigate(page, "Users");
     await expect(
@@ -216,6 +313,10 @@ test("learner password sign-in on a second browser is isolated and revocable", a
       "/api/v1/admin/providers",
     );
     expect(privateSettings.status()).toBe(403);
+    expect(learning.some((url) => url.includes("/assets/Tutor-"))).toBe(true);
+    expect(learning.join("\n")).not.toMatch(
+      /\/assets\/(AdultPanel|PhotoCode|InlineMath|KaTeX)|\/api\/v1\/admin\//,
+    );
     await expect(
       learner.getByRole("button", { name: "Approve device" }),
     ).toHaveCount(0);

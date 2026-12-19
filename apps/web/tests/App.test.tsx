@@ -154,7 +154,7 @@ describe("entry", () => {
     });
     await vi.waitFor(() => expect(topic).toHaveFocus());
   });
-  it("renders untrusted output without HTML, external images, or links", () => {
+  it("renders untrusted output without HTML, external images, or links", async () => {
     const { container } = render(
       <SafeText
         text={
@@ -162,10 +162,25 @@ describe("entry", () => {
         }
       />,
     );
+    await vi.waitFor(() =>
+      expect(container.querySelector("math")).not.toBeNull(),
+    );
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("a")).toBeNull();
     expect(screen.getByText("Hint").tagName).toBe("STRONG");
-    expect(container.querySelector("math")).not.toBeNull();
+  });
+  it("keeps oversized or unmatched delimiters literal", () => {
+    const { container, rerender } = render(<SafeText text="$" />);
+    for (const text of [
+      "$",
+      "$a\nb$",
+      "$" + "a".repeat(1001) + "$",
+      "**" + "a".repeat(501) + "**",
+    ]) {
+      rerender(<SafeText text={text} />);
+      expect(container.textContent).toBe(text);
+      expect(container.querySelector("math, strong")).toBeNull();
+    }
   });
 });
 
@@ -1304,6 +1319,7 @@ describe("linked app areas", () => {
     vi.stubGlobal("fetch", fetcher);
     render(<App />);
     await screen.findByLabelText("Signed in account");
+    await vi.waitFor(() => expect(lists).toBe(1));
     const accountNavigation = screen.getByRole("navigation", {
       name: "Account navigation",
     });
@@ -1890,7 +1906,7 @@ it("keeps a newly created learner when an older list request finishes late", asy
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("link", { name: "Users" }));
-  fireEvent.change(screen.getByLabelText("Learner username"), {
+  fireEvent.change(await screen.findByLabelText("Learner username"), {
     target: { value: "Synthetic" },
   });
   fireEvent.change(screen.getByLabelText("Password"), {
@@ -1899,6 +1915,7 @@ it("keeps a newly created learner when an older list request finishes late", asy
   fireEvent.click(
     screen.getByRole("button", { name: "Create learner account" }),
   );
+  await screen.findByRole("region", { name: "Selected learner" });
   await vi.waitFor(() =>
     expect(screen.getByLabelText("Learner username")).toHaveValue(row.alias),
   );
@@ -1946,8 +1963,14 @@ it("retries a failed learner list when the administrator selects Try again", asy
   );
   render(<App />);
   await screen.findByRole("alert");
+  fireEvent.change(screen.getByLabelText("Learner username"), {
+    target: { value: "Draft learner" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByRole("button", { name: /Recovered learner/ });
+  expect(screen.getByLabelText("Learner username")).toHaveValue(
+    "Draft learner",
+  );
   expect(lists).toBe(2);
   expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -17,7 +17,8 @@ test("accepted session and submission receipts recover across reload without dup
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
-  await page.reload();
+  // Install interception before navigating so it covers the new document
+  // from the first request, including when the worker already controls it.
   let starts = 0;
   let key = "";
   let owner = "";
@@ -33,6 +34,7 @@ test("accepted session and submission receipts recover across reload without dup
     expect((await route.fetch()).status()).toBe(201);
     await route.abort("connectionreset");
   });
+  await page.reload();
   await page
     .getByRole("textbox", { name: "What are you working on?", exact: true })
     .fill("Synthetic reading: support an inference");
@@ -62,8 +64,36 @@ test("accepted session and submission receipts recover across reload without dup
   await expect(
     page.getByRole("button", { name: "Refresh when ready", exact: true }),
   ).toHaveCount(0);
+  let releaseWorkspace!: () => void;
+  const workspace = new Promise<void>((resolve) => {
+    releaseWorkspace = resolve;
+  });
+  await page.route(
+    "**/assets/Tutor-*.js",
+    async (route) => {
+      await workspace;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   page.once("dialog", (dialog) => void dialog.accept());
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  try {
+    await expect(page.getByText("Loading workspace…")).toBeVisible();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register(
+        "/sw.js?synthetic-update=workspace",
+      );
+    });
+    await expect(
+      page.getByText(/Finish or recover your pending request/),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Refresh when ready" }),
+    ).toHaveCount(0);
+  } finally {
+    releaseWorkspace();
+  }
   await expect(
     page.getByText(/Your interrupted request was saved/),
   ).toBeVisible();

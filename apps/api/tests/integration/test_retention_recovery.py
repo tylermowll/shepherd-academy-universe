@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
 from test_workflows import engine as engine
-from test_workflows import learner_ids, photo_bytes, send, start
+from test_workflows import other_student as other_student
+from test_workflows import photo_bytes, send, signed_in_id, start
+from test_workflows import student as student
 
 from math_tutor import retention, worker
 from math_tutor.adapters.db.engine import create_engine_for_url
@@ -31,8 +33,8 @@ from math_tutor.adapters.db.types import utcnow
 from math_tutor.adapters.images import delete_image, object_path, store_image
 
 
-async def upload(adult: AsyncClient, problem_id: str) -> UUID:
-    response = await adult.post(
+async def upload(student: AsyncClient, problem_id: str) -> UUID:
+    response = await student.post(
         f"/api/v1/problems/{problem_id}/photos?version=1",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
@@ -51,11 +53,16 @@ def image_key(engine: Engine, operation: UUID) -> str:
 @pytest.mark.anyio
 @pytest.mark.parametrize("cause", ["learner", "history"])
 async def test_deleted_content_is_purged_and_photos_retry_after_storage_recovery(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, cause: str
+    adult: AsyncClient,
+    student: AsyncClient,
+    other_student: AsyncClient,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    cause: str,
 ) -> None:
-    learner, other = await learner_ids(adult)
-    session_id, problem = await start(adult, learner)
-    operation = await upload(adult, problem["id"])
+    learner = await signed_in_id(student)
+    session_id, problem = await start(student)
+    operation = await upload(student, problem["id"])
     key = image_key(engine, operation)
     path = object_path(key)
     assert path.exists()
@@ -84,15 +91,18 @@ async def test_deleted_content_is_purged_and_photos_retry_after_storage_recovery
             assert db.get(PhotoDeletion, key) is not None
             if cause == "learner":
                 assert db.get(Learner, UUID(learner)) is None
-        assert (await adult.get(f"/api/v1/submissions/{operation}/image")).status_code == 404
-        assert (await adult.get(f"/api/v1/tutor/sessions/{session_id}")).status_code == 404
-        assert session_id not in (await adult.get("/api/v1/tutor/sessions")).text
+        missing = 401 if cause == "learner" else 404
+        assert (await student.get(f"/api/v1/submissions/{operation}/image")).status_code == missing
+        assert (await student.get(f"/api/v1/tutor/sessions/{session_id}")).status_code == missing
+        history = await student.get("/api/v1/tutor/sessions")
+        assert history.status_code == (401 if cause == "learner" else 200)
+        assert session_id not in history.text
 
         # Another learner's work still completes while one object cannot be removed.
-        _, other_problem = await start(adult, other)
-        other_operation = await send(adult, other_problem)
+        _, other_problem = await start(other_student)
+        other_operation = await send(other_student, other_problem)
         assert worker.run_once(engine)
-        assert (await adult.get(f"/api/v1/operations/{other_operation['id']}")).json()[
+        assert (await other_student.get(f"/api/v1/operations/{other_operation['id']}")).json()[
             "status"
         ] == "completed"
         assert path.exists()
@@ -111,11 +121,11 @@ async def test_deleted_content_is_purged_and_photos_retry_after_storage_recovery
 
 @pytest.mark.anyio
 async def test_cleanup_queue_rolls_back_with_content_deletion(
-    adult: AsyncClient, engine: Engine
+    student: AsyncClient, engine: Engine
 ) -> None:
-    learner = (await learner_ids(adult))[0]
-    _, problem = await start(adult, learner)
-    operation = await upload(adult, problem["id"])
+    learner = await signed_in_id(student)
+    _, problem = await start(student)
+    operation = await upload(student, problem["id"])
     key = image_key(engine, operation)
     with Session(engine) as db:
         retention.purge_learner(db, UUID(learner))
@@ -159,16 +169,16 @@ def test_cleanup_survives_crash_after_unlink_without_holding_database_lock(
 @pytest.mark.anyio
 @pytest.mark.parametrize("hours", [1, 24])
 async def test_expired_photo_is_hidden_and_never_sent_to_provider_during_cleanup_failure(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     hours: int,
 ) -> None:
     monkeypatch.setenv("PHOTO_RETENTION_HOURS", str(hours))
-    _, problem = await start(adult, (await learner_ids(adult))[0])
-    operation = await upload(adult, problem["id"])
+    _, problem = await start(student)
+    operation = await upload(student, problem["id"])
     key = image_key(engine, operation)
-    assert (await adult.get(f"/api/v1/submissions/{operation}/image")).status_code == 200
+    assert (await student.get(f"/api/v1/submissions/{operation}/image")).status_code == 200
     with Session(engine) as db:
         row = db.get(Submission, operation)
         assert row is not None
@@ -186,9 +196,9 @@ async def test_expired_photo_is_hidden_and_never_sent_to_provider_during_cleanup
     monkeypatch.setattr(worker, "complete", forbidden)
     retention.sweep(engine)
     assert object_path(key).exists()
-    assert (await adult.get(f"/api/v1/submissions/{operation}/image")).status_code == 404
+    assert (await student.get(f"/api/v1/submissions/{operation}/image")).status_code == 404
     assert worker.run_once(engine)
-    result = (await adult.get(f"/api/v1/operations/{operation}")).json()
+    result = (await student.get(f"/api/v1/operations/{operation}")).json()
     assert result["status"] == "failed"
     assert result["safe_error"].startswith("Photo expired.")
 

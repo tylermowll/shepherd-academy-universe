@@ -6,6 +6,142 @@ This file owns the current work queue and completion evidence. The
 dependency refresh. Superseded workflows in that archive are historical evidence.
 A task is complete only after its requirements and exit checks pass.
 
+## T91 — Learner authorization and frontend performance (2026-12-19)
+
+The maintainer requested both T90 follow-ups, local verification, publication
+to main and monitoring of automatic GitHub CI. Changes apply to SPECIFICATION
+sections 2–3, 6, 9–13 and 16. Primary sources reviewed on December 19 and the
+rationale are recorded in [D018](DECISIONS.md#d018--learner-authority-for-private-practice-2026-12-19)
+and [D019](DECISIONS.md#d019--load-the-public-shell-and-defer-optional-code-2026-12-19).
+
+### Implementation and review
+
+- In `apps/api/src/math_tutor`, separated administrator management from
+  learner role and resource ownership in `api/access.py`. Enforced the boundary
+  across 19 routes in `api/{practice,tutoring,reading,review,phone,photos}.py`.
+  `api/learners.py` and audited export/deletion use management authorization.
+  The shared catalog remains available to either signed-in role. Updated
+  `auth.py`, `api/auth.py` and `adapters/db/models.py` for session validity
+  and role documentation. No database or public wire schema change.
+- Rechecked authority after slow work, including the issuer of phone grants.
+  An independent review also identified contention during direct photo retry.
+  Reproduced a 503 after SQLite's five-second writer wait. Direct and phone
+  uploads now wait off the event loop, check fresh state under the writer lock
+  and close the transaction before returning. Cleanup covers failed commits.
+- In `apps/api/tests/integration`, added `test_practice_authorization.py` and
+  `test_photo_concurrency.py`. Migrated `test_workflows.py`, `test_tutoring.py`,
+  `test_tutoring_history.py`, `test_learner_accounts.py`, `test_learning_intents.py`,
+  `test_learning_levels.py`, `test_provider_connections.py`, `test_published_library.py`,
+  `test_reading.py`, `test_request_recovery.py`, `test_retention_recovery.py`,
+  `test_teaching_memory.py` and `test_teaching_output_boundaries.py` to use
+  real learner sign-ins. An administrator now fails before a source fetch.
+  A learner disabled during retrieval loses authentication (401).
+- In `apps/web/src`, `App.tsx` loads the signed-in workspace on demand.
+  `AdultPanel.tsx` owns the management roster and selection. `LearnerAccounts.tsx`
+  preserves edits when a delayed list arrives. `SafeText.tsx` formats only
+  bounded captures and skips unchanged renders. `InlineMath.tsx` and
+  `PhotoCode.tsx` defer KaTeX and QR generation. `PhoneLink.tsx` keeps link
+  controls available if the encoder fails. Preserved fragment handling, focus,
+  drafts and update deferral, including interrupted work during module loading.
+- `apps/web/vite.config.ts` and `scripts/build-pwa.mjs` use Vite's static
+  graph for install and enforce the shell budget. `api/app.py` allows immutable
+  HTTP reuse of public hashed assets. Extended `apps/web/tests/App.test.tsx`,
+  `PhoneCapture.test.tsx` and `tests/smoke/{bootstrap,phone-navigation,request-recovery}.spec.ts`.
+  Updated README and docs for SPECIFICATION, DECISIONS, THREAT_MODEL,
+  ACCEPTANCE, HANDOFF, PHONE_SETUP, RUNBOOK, UI_UX_REVIEW and TASKS.
+
+### Performance evidence
+
+Compared clean production builds from `dc511ae` and T91 with the same locked
+dependencies, Node 26.13.0, pnpm 12.16.1 and Vite 8.4.4. The native synthetic
+API served uncompressed files. Vite's gzip figures are separate estimates.
+
+| Measurement | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| Entry JS, minified bytes | 675,003 | 285,432 | 57.7% |
+| Entry JS, gzip kB | 201.80 | 88.88 | 56.0% |
+| Initial CSS, bytes | 59,281 | 29,546 | 50.2% |
+| Installed public cache, body bytes | 1,808,056 | 315,802 | 82.5% |
+| Median first contentful paint, ms | 3,124 | 1,432 | 54.2% |
+| Median sign-in ready, ms | 3,217 | 1,529 | 52.5% |
+
+Used seven fresh Playwright Chromium 161.0.8219.4 contexts per build at
+390 × 844 with mobile emulation. Applied 4× CPU slowdown and page network
+emulation at 40 ms latency, 250,000 B/s down and 125,000 B/s up through CDP.
+From navigation start, measured the paint entry and observed the first enabled
+sign-in button with Orbit in the enabled account selector. Ready ranges were
+3,216–3,235 and 1,523–1,535 ms. Summed response body sizes in Cache Storage
+after worker readiness, independently of page throttling. These are controlled
+loopback measurements. Actual network and device performance may differ.
+
+The worker installs 3 files instead of 62. The original included 59 font
+assets totaling 1,072,948 bytes. All emitted JS combined grew by 2,837 bytes
+to 677,840. First use pays for its additional modules (64,989 bytes for
+Learning, 49,978 for Management, 16,241 for QR, 261,200 plus CSS and selected
+fonts for math). Including the entry, reaching Learning takes 350,421 bytes
+of JS and reaching Management takes 335,410 before using optional features.
+No chunk exceeds the standard Vite threshold. A disposable
+manifest with duplicate and cyclic static imports counted each file once,
+ignored a dynamic import, accepted exactly 320,000 bytes, rejected 320,001
+and rejected a path outside public assets.
+
+### Verification
+
+Used disposable source copies and synthetic fixtures with inherited operator
+and provider settings excluded. Discarded an initial timing run after asset
+sizes showed that a shared editable environment served stale output. Repeated
+with independent virtual environments and verified the body sizes.
+
+- Sandbox restrictions blocked the shared tool caches, loopback and some
+  subprocess tests. Reran with isolated settings and local tool access. The
+  temporary filesystem used a separate pnpm store and uv copied files when it
+  could not hardlink. Initial TypeScript and React lint failures led to a typed
+  QR component and asynchronous account-list error handling.
+- The first full integration run passed 470 cases and exposed two remaining
+  administrator callers in provider tests. Both passed after separating the
+  configuration and study clients. Added two more photo transaction cases.
+  A focused browser run passed five cases but missed an intended synthetic
+  connection reset. The case passed alone. Installed the route before reload
+  to cover the new document from its first request.
+- `make bootstrap`, file hooks and `make check` passed in the disposable copy,
+  including 407 Python unit, 11 toolchain and 366 component tests, lint, format,
+  type checks, production builds, generated contract comparison, credential,
+  documentation and infrastructure checks. `make test-integration` passed
+  all 474 cases on disposable on-disk SQLite. Embedded SQLite 3.55.0 exceeds
+  the 3.53.1 minimum.
+- Two native setup cases timed out after restart. A workspace request saw
+  the revoked session (401) before the successful logout receipt arrived.
+  Stopped the superseded browser run after 76 passes and those two failures.
+  An explicit sign-out now finishes on either confirmation. A denied request
+  leaves the user signed in and able to retry. Added a controlled response
+  ordering test in `bootstrap.spec.ts`. It and both native restart cases
+  passed on desktop and mobile emulation (6/6). Repeated the benchmark on the
+  corrected build. The table above includes that change.
+- The corrected `make verify-local` passed in full, including the counts
+  above, all 160 Chromium cases (80 desktop and 80 mobile emulation, 25.3
+  minutes), deterministic and mock evaluation contracts and both dependency
+  audits. The reported checks covered 33 deterministic cases, 30 synthetic
+  vision entries, 12 reading, 12 teaching and 4 adversarial teaching cases.
+  Neither audit found known vulnerabilities. A disposable `make db` confirmed
+  WAL, foreign keys, a 5,000 ms busy timeout and FULL synchronous mode.
+  The production build reported 315,802 bytes for three public shell files
+  with no chunk warning. No tracked reports changed.
+- `make docs-check secret-check hooks-files-check` passed in the main working
+  tree, including 31 Markdown files and 418 local links. The staged diff
+  passed `git diff --cached --check`. Fetching main again showed the original
+  baseline with no divergence.
+
+### Hosted verification
+
+The automatic [Project checks](https://github.com/tylermowll/shepherd-academy-universe/actions/workflows/ci.yml)
+run for the published commit records source checks, SQLite settings and audits
+separately. Full browser and mock results above are local. No manual hosted
+validation or package job was requested.
+
+No deployment, private-data access, model download or live inference.
+Physical devices, assistive technology, live teaching quality and release
+image validation are outside this source change.
+
 ## T90 — Reconcile main, refresh toolchains and update agent workflows (2026-12-19)
 
 The maintainer requested a current online review, appropriate minimum versions,
@@ -678,9 +814,9 @@ resizing do not establish those behaviors or WCAG conformance.
 
 ## Current checkpoint
 
-T90 reconciles the December dependency updates and refreshes Python, developer
-guidance and validation workflows. Its local results are recorded above. T84
-remains the last recorded private deployment.
+T91 enforces learner authority for private practice and reduces initial web
+downloads after T90's toolchain and workflow refresh. T84 remains the last
+recorded private deployment.
 
 T85 makes expensive validation local-first: automatic GitHub runs keep the source
 gate and audits, while integration/browser/evaluation and packaging require an

@@ -235,6 +235,8 @@ export function LearnerAccounts({
           ) : creating ? (
             <form
               className="card"
+              // Keep a draft started while the initial account list is loading.
+              onChange={() => setAdding(true)}
               onSubmit={(event) => {
                 event.preventDefault();
                 const form = event.currentTarget;

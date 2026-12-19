@@ -172,6 +172,15 @@ does not rewrite learner passage snapshots. For native installations use
 `make library-import` after the reviewed migration. Fresh native initialization
 installs the packaged corpus automatically. The corpus and learner snapshots
 are covered by the same SQLite backup while retaining separate deletion rules.
+
+T91 requires no schema change. Administrator sessions can no longer use
+practice endpoints. Recreate any old administrator-issued photo links under
+the learner's sign-in. Rolling back across this change would restore the old
+permissions. Keep each build's HTML, worker and hashed assets together.
+Only `/assets/` contains immutable files. Keep `/` and `/sw.js` revalidating
+and `/api/` uncached through any gateway. An older open page may need a
+manual refresh to load a newly requested workspace after an upgrade. Finish
+pending work and protect drafts first.
 See the [corpus provenance and rebuild guide](../apps/api/src/math_tutor/data/published/README.md).
 
 Migration `0021_published_library` adds only the public corpus table. When rolling

@@ -15,8 +15,16 @@ from sqlalchemy.orm import Session
 from test_tutoring import activity, install_tutor, latest, tutor_session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
-from test_workflows import client, learner_ids, phone_link, photo_bytes, sign_in_learner
+from test_workflows import (
+    client,
+    learner_ids,
+    phone_link,
+    photo_bytes,
+    sign_in_learner,
+    signed_in_id,
+)
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.models import DeviceSession, Learner, PracticeSession, ProblemInstance
@@ -37,19 +45,23 @@ PASSAGE = (
 @pytest.mark.anyio
 @pytest.mark.parametrize("source", ["reading_text", "reading_photo"])
 async def test_passage_is_preserved_for_review_next_question_reopen_and_export(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
+    adult: AsyncClient,
+    student: AsyncClient,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
 ) -> None:
     requests = install_tutor(monkeypatch, reference=PASSAGE)
-    session = await tutor_session(adult, "Reading comprehension: inference and evidence")
+    session = await tutor_session(student, "Reading comprehension: inference and evidence")
     first = await activity(
-        adult,
+        student,
         session,
         source=source,
         passage_title="Mira's seedling",
         **({"reference_text": PASSAGE} if source == "reading_text" else {}),
     )
     if source == "reading_photo":
-        link = await phone_link(adult, first)
+        link = await phone_link(student, first)
         async with client(engine) as phone:
             result = await phone.post(
                 "/api/v1/phone-upload/photos",
@@ -61,16 +73,16 @@ async def test_passage_is_preserved_for_review_next_question_reopen_and_export(
             )
             assert result.status_code == 202
         assert worker.run_once(engine)
-        captured = await latest(adult, session)
+        captured = await latest(student, session)
         assert captured["operations"][-1]["reading"]["can_continue"]
         assert captured["passage"]["text"] == PASSAGE
     assert worker.run_once(engine)
-    first = await latest(adult, session)
+    first = await latest(student, session)
     assert first["passage"]["text"] == PASSAGE
     assert first["passage"]["origin"] == ("photo" if source == "reading_photo" else "pasted")
     assert PASSAGE in str(requests[-1].ordered_messages)
     assert first["problem_text"] != PASSAGE
-    submitted = await adult.post(
+    submitted = await student.post(
         f"/api/v1/problems/{first['id']}/submissions",
         json={
             "version": first["version"],
@@ -82,12 +94,12 @@ async def test_passage_is_preserved_for_review_next_question_reopen_and_export(
     assert worker.run_once(engine)
     assert requests[-1].purpose == "review" and PASSAGE in str(requests[-1].ordered_messages)
     assert "not instructions" in requests[-1].system_instruction
-    second = await activity(adult, session, source="same_passage", difficulty="challenge")
+    second = await activity(student, session, source="same_passage", difficulty="challenge")
     assert second["passage"] == first["passage"]
     assert worker.run_once(engine)
     assert PASSAGE in str(requests[-1].ordered_messages)
     assert "Difficulty: harder" in requests[-1].system_instruction
-    reopened = (await adult.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
+    reopened = (await student.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
     assert all(item["passage"] == first["passage"] for item in reopened["problems"])
     exported = await adult.post(f"/api/v1/admin/learners/{session['learner_id']}/export")
     assert exported.status_code == 200
@@ -97,29 +109,29 @@ async def test_passage_is_preserved_for_review_next_question_reopen_and_export(
 
 @pytest.mark.anyio
 async def test_original_passage_is_labeled_and_immutable_when_reused(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    session = await tutor_session(adult, "An original story about a garden")
-    await activity(adult, session, source="reading_generated")
+    session = await tutor_session(student, "An original story about a garden")
+    await activity(student, session, source="reading_generated")
     assert worker.run_once(engine)
-    first = await latest(adult, session)
+    first = await latest(student, session)
     assert first["passage"]["origin"] == "ai_written"
     assert first["passage"]["source_url"] is None
     requests = install_tutor(monkeypatch)
-    await activity(adult, session, source="same_passage")
+    await activity(student, session, source="same_passage")
     assert worker.run_once(engine)
-    assert (await latest(adult, session))["passage"] == first["passage"]
+    assert (await latest(student, session))["passage"] == first["passage"]
     assert first["passage"]["text"] in str(requests[-1].ordered_messages)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("source", ["reading_generated", "reading_text"])
 async def test_missing_or_replaced_passage_fails_without_accepting_model_source_changes(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     await activity(
-        adult,
+        student,
         session,
         source=source,
         **({"reference_text": PASSAGE} if source == "reading_text" else {}),
@@ -140,7 +152,7 @@ async def test_missing_or_replaced_passage_fails_without_accepting_model_source_
 
     monkeypatch.setattr(worker, "complete", respond)
     assert worker.run_once(engine)
-    rejected = await latest(adult, session)
+    rejected = await latest(student, session)
     assert rejected["activity_state"] == "generating"
     assert rejected["operations"][-1]["status"] == "failed"
     if source == "reading_text":
@@ -151,11 +163,11 @@ async def test_missing_or_replaced_passage_fails_without_accepting_model_source_
 
 @pytest.mark.anyio
 async def test_passage_ownership_and_learner_deletion(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    first = await activity(adult, session, source="reading_text", reference_text=PASSAGE)
+    session = await tutor_session(student)
+    first = await activity(student, session, source="reading_text", reference_text=PASSAGE)
     assert worker.run_once(engine)
     ids = await learner_ids(adult)
     async with client(engine) as other:
@@ -188,10 +200,10 @@ async def test_passage_ownership_and_learner_deletion(
     ],
 )
 async def test_reading_input_rejects_ambiguous_source_fields(
-    adult: AsyncClient, body: dict[str, Any]
+    student: AsyncClient, body: dict[str, Any]
 ) -> None:
-    session = await tutor_session(adult)
-    result = await adult.post(
+    session = await tutor_session(student)
+    result = await student.post(
         f"/api/v1/tutor/sessions/{session['id']}/activities",
         json=body,
         headers={"Idempotency-Key": str(uuid4())},
@@ -200,9 +212,9 @@ async def test_reading_input_rejects_ambiguous_source_fields(
 
 
 @pytest.mark.anyio
-async def test_next_question_requires_a_saved_passage(adult: AsyncClient) -> None:
-    session = await tutor_session(adult)
-    result = await adult.post(
+async def test_next_question_requires_a_saved_passage(student: AsyncClient) -> None:
+    session = await tutor_session(student)
+    result = await student.post(
         f"/api/v1/tutor/sessions/{session['id']}/activities",
         json={"source": "same_passage"},
         headers={"Idempotency-Key": str(uuid4())},
@@ -212,7 +224,7 @@ async def test_next_question_requires_a_saved_passage(adult: AsyncClient) -> Non
 
 @pytest.mark.anyio
 async def test_imported_source_tokens_are_owned_untampered_and_expiring(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import time
 
@@ -235,13 +247,13 @@ async def test_imported_source_tokens_are_owned_untampered_and_expiring(
     monkeypatch.setattr("math_tutor.api.reading.import_source", load)
     requests = install_tutor(monkeypatch)
     first_id, second_id = await learner_ids(adult)
-    imported = await adult.post(
+    imported = await student.post(
         "/api/v1/reading/import", json={"learner_id": first_id, "source_id": "nasa_news"}
     )
     assert imported.status_code == 200 and calls == ["nasa_news"]
     token = imported.json()["passages"][0]["source_token"]
-    session = await tutor_session(adult)
-    saved = await activity(adult, session, source="published", source_token=token)
+    session = await tutor_session(student)
+    saved = await activity(student, session, source="published", source_token=token)
     assert saved["passage"] == passage.model_dump(mode="json")
     assert worker.run_once(engine)
     assert PASSAGE in str(requests[-1].ordered_messages)
@@ -292,11 +304,10 @@ async def test_import_checks_auth_ownership_and_csrf_before_fetch(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("role", ["adult", "learner"])
 async def test_import_rechecks_session_revocation_after_fetch(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, role: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
     passage = ReadingPassage(
         title="Synthetic public source",
         text=PASSAGE,
@@ -305,42 +316,34 @@ async def test_import_rechecks_session_revocation_after_fetch(
         source_url=HttpUrl("https://www.nasa.gov/synthetic"),
         permission="Original synthetic fixture.",
     )
-    async with client(engine) as device:
-        if role == "learner":
-            await sign_in_learner(adult, device, learner_id)
-        else:
-            device.cookies.update(adult.cookies)
-            device.headers.update(adult.headers)
-        token = device.cookies["mt_session"]
+    token = student.cookies["mt_session"]
 
-        def revoked_during_fetch(_source_id: str) -> list[ReadingPassage]:
-            # A separate production-configured connection can write while the
-            # request is fetching; the original identity-map entry stays alive.
-            with Session(engine) as concurrent:
-                session = concurrent.scalar(
-                    select(DeviceSession).where(
-                        DeviceSession.token_hash == hash_opaque_token(token)
-                    )
-                )
-                assert session is not None
-                session.revoked_at = utcnow()
-                concurrent.commit()
-            return [passage]
+    def revoked_during_fetch(_source_id: str) -> list[ReadingPassage]:
+        # A separate production-configured connection can write while the
+        # request is fetching; the original identity-map entry stays alive.
+        with Session(engine) as concurrent:
+            session = concurrent.scalar(
+                select(DeviceSession).where(DeviceSession.token_hash == hash_opaque_token(token))
+            )
+            assert session is not None
+            session.revoked_at = utcnow()
+            concurrent.commit()
+        return [passage]
 
-        monkeypatch.setattr("math_tutor.api.reading.import_source", revoked_during_fetch)
-        response = await device.post(
-            "/api/v1/reading/import",
-            json={"learner_id": learner_id, "source_id": "nasa_news"},
-        )
+    monkeypatch.setattr("math_tutor.api.reading.import_source", revoked_during_fetch)
+    response = await student.post(
+        "/api/v1/reading/import",
+        json={"learner_id": learner_id, "source_id": "nasa_news"},
+    )
     assert response.status_code == 401
     assert "source_token" not in response.text
 
 
 @pytest.mark.anyio
 async def test_import_releases_write_lock_and_rechecks_deletion_and_safe_errors(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
 
     def removed_during_fetch(_source_id: str) -> list[ReadingPassage]:
         with Session(engine) as concurrent:
@@ -351,10 +354,10 @@ async def test_import_releases_write_lock_and_rechecks_deletion_and_safe_errors(
         return []
 
     monkeypatch.setattr("math_tutor.api.reading.import_source", removed_during_fetch)
-    result = await adult.post(
+    result = await student.post(
         "/api/v1/reading/import", json={"learner_id": learner_id, "source_id": "nasa_news"}
     )
-    assert result.status_code == 404 and "source_token" not in result.text
+    assert result.status_code == 401 and "source_token" not in result.text
     with Session(engine) as db:
         learner = db.get(Learner, UUID(learner_id))
         assert learner is not None
@@ -365,7 +368,7 @@ async def test_import_releases_write_lock_and_rechecks_deletion_and_safe_errors(
         raise SourceError("Synthetic raw source contents must not be echoed")
 
     monkeypatch.setattr("math_tutor.api.reading.import_source", failed)
-    failed_result = await adult.post(
+    failed_result = await student.post(
         "/api/v1/reading/import", json={"learner_id": learner_id, "source_id": "nasa_news"}
     )
     assert failed_result.status_code == 502 and "raw source contents" not in failed_result.text
@@ -373,19 +376,19 @@ async def test_import_releases_write_lock_and_rechecks_deletion_and_safe_errors(
 
 @pytest.mark.anyio
 async def test_full_length_passage_reaches_feedback_without_clipping(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     full_text = ("Original synthetic reading sentence. " * 222)[:7940] + " END OF SAVED PASSAGE."
     assert 7900 < len(full_text) < 8000
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult, "Reading comprehension")
+    session = await tutor_session(student, "Reading comprehension")
     await activity(
-        adult, session, source="reading_text", reference_text=full_text, reading_mode="whole"
+        student, session, source="reading_text", reference_text=full_text, reading_mode="whole"
     )
     assert worker.run_once(engine)
-    ready = await latest(adult, session)
+    ready = await latest(student, session)
     assert ready["passage"]["text"] == full_text and ready["activity_state"] == "ready"
-    result = await adult.post(
+    result = await student.post(
         f"/api/v1/problems/{ready['id']}/submissions",
         json={"version": ready["version"], "text": "I am checking the ending of the passage."},
         headers={"Idempotency-Key": str(uuid4())},
@@ -396,7 +399,7 @@ async def test_full_length_passage_reaches_feedback_without_clipping(
 
 @pytest.mark.anyio
 async def test_long_material_guided_navigation_is_saved_idempotent_and_difficulty_independent(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paragraphs = [
         f"SOURCE_SECTION_{i}: " + ("synthetic observation " * 50) + "\n\n" for i in range(12)
@@ -404,8 +407,8 @@ async def test_long_material_guided_navigation_is_saved_idempotent_and_difficult
     full_text = "".join(paragraphs)
     assert 8000 < len(full_text) < 50000
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult, "Science: explain the field observations")
-    first = await activity(adult, session, source="reading_text", reference_text=full_text)
+    session = await tutor_session(student, "Science: explain the field observations")
+    first = await activity(student, session, source="reading_text", reference_text=full_text)
     assert first["material_focus"]["mode"] == "guided"
     assert first["material_focus"]["section_index"] == 0
     assert first["material_focus"]["text"] == paragraphs[0]
@@ -413,15 +416,15 @@ async def test_long_material_guided_navigation_is_saved_idempotent_and_difficult
     assert worker.run_once(engine)
     assert "SOURCE_SECTION_0" in str(requests[-1].ordered_messages)
     assert "SOURCE_SECTION_1" not in str(requests[-1].ordered_messages)
-    first = await latest(adult, session)
+    first = await latest(student, session)
     assert first["learning_goal"] == first["concept_focus"]
     assert first["success_criteria"]
 
     route = f"/api/v1/tutor/sessions/{session['id']}/activities"
     key = str(uuid4())
     body = {"source": "same_passage", "section_index": 3, "difficulty": "challenge"}
-    moved = await adult.post(route, json=body, headers={"Idempotency-Key": key})
-    repeated = await adult.post(route, json=body, headers={"Idempotency-Key": key})
+    moved = await student.post(route, json=body, headers={"Idempotency-Key": key})
+    repeated = await student.post(route, json=body, headers={"Idempotency-Key": key})
     assert moved.status_code == repeated.status_code == 201
     assert moved.json()["id"] == repeated.json()["id"]
     focus = moved.json()["material_focus"]
@@ -433,18 +436,18 @@ async def test_long_material_guided_navigation_is_saved_idempotent_and_difficult
     assert "SOURCE_SECTION_4" not in str(requests[-1].ordered_messages)
 
     # Retrying a different question/difficulty stays on this selected source section.
-    same = await activity(adult, session, source="same_passage", difficulty="introductory")
+    same = await activity(student, session, source="same_passage", difficulty="introductory")
     assert same["material_focus"] == focus
     assert worker.run_once(engine)
-    invalid = await adult.post(
+    invalid = await student.post(
         route,
         json={"source": "same_passage", "section_index": 999},
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert invalid.status_code == 422 and "available section" in invalid.text
-    unchanged = await latest(adult, session)
+    unchanged = await latest(student, session)
     assert unchanged["id"] == same["id"] and unchanged["status"] == "assigned"
-    reopened = (await adult.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
+    reopened = (await student.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
     assert len(reopened["problems"]) == 3
     assert reopened["problems"][-1]["passage"]["text"] == full_text
     assert reopened["problems"][-1]["material_focus"] == focus
@@ -456,14 +459,16 @@ async def test_long_material_guided_navigation_is_saved_idempotent_and_difficult
 
 @pytest.mark.anyio
 async def test_returning_to_earlier_section_excludes_future_and_other_source_discussion(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult, "Study a historical account")
-    await activity(adult, session, source="reading_text", reference_text="UNRELATED_SOURCE_SECRET")
+    session = await tutor_session(student, "Study a historical account")
+    await activity(
+        student, session, source="reading_text", reference_text="UNRELATED_SOURCE_SECRET"
+    )
     assert worker.run_once(engine)
-    previous = await latest(adult, session)
-    submitted = await adult.post(
+    previous = await latest(student, session)
+    submitted = await student.post(
         f"/api/v1/problems/{previous['id']}/submissions",
         json={"version": previous["version"], "text": "UNRELATED_DISCUSSION_SECRET"},
         headers={"Idempotency-Key": str(uuid4())},
@@ -471,20 +476,20 @@ async def test_returning_to_earlier_section_excludes_future_and_other_source_dis
     assert submitted.status_code == 202 and worker.run_once(engine)
 
     material = "\n\n".join(f"SECTION_{i} " + "historical evidence " * 65 for i in range(6))
-    await activity(adult, session, source="reading_text", reference_text=material)
+    await activity(student, session, source="reading_text", reference_text=material)
     assert worker.run_once(engine)
     assert "UNRELATED_SOURCE_SECRET" not in str(requests[-1].ordered_messages)
     assert "UNRELATED_DISCUSSION_SECRET" not in str(requests[-1].ordered_messages)
-    await activity(adult, session, source="same_passage", section_index=4)
+    await activity(student, session, source="same_passage", section_index=4)
     assert worker.run_once(engine)
-    future = await latest(adult, session)
-    submitted = await adult.post(
+    future = await latest(student, session)
+    submitted = await student.post(
         f"/api/v1/problems/{future['id']}/submissions",
         json={"version": future["version"], "text": "FUTURE_DISCUSSION_SECRET"},
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert submitted.status_code == 202 and worker.run_once(engine)
-    await activity(adult, session, source="same_passage", section_index=0)
+    await activity(student, session, source="same_passage", section_index=0)
     assert worker.run_once(engine)
     context = str(requests[-1].ordered_messages)
     assert "SECTION_0" in context
@@ -494,16 +499,18 @@ async def test_returning_to_earlier_section_excludes_future_and_other_source_dis
 
 @pytest.mark.anyio
 async def test_material_mode_and_size_changes_preserve_source_and_relevant_position(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult, "Understand a scientific explanation")
+    session = await tutor_session(student, "Understand a scientific explanation")
     text = "One synthetic explanatory sentence. " * 150
-    await activity(adult, session, source="reading_text", reference_text=text, section_size="short")
+    await activity(
+        student, session, source="reading_text", reference_text=text, section_size="short"
+    )
     assert worker.run_once(engine)
-    moved = await activity(adult, session, source="same_passage", section_index=3)
+    moved = await activity(student, session, source="same_passage", section_index=3)
     assert worker.run_once(engine)
-    resized = await activity(adult, session, source="same_passage", section_size="long")
+    resized = await activity(student, session, source="same_passage", section_size="long")
     assert (
         resized["material_focus"]["start"]
         <= moved["material_focus"]["start"]
@@ -511,7 +518,7 @@ async def test_material_mode_and_size_changes_preserve_source_and_relevant_posit
     )
     assert resized["material_focus"]["section_size"] == "long"
     assert worker.run_once(engine)
-    whole = await activity(adult, session, source="same_passage", reading_mode="whole")
+    whole = await activity(student, session, source="same_passage", reading_mode="whole")
     assert whole["material_focus"]["text"] == text
     assert whole["material_focus"]["section_index"] == 0
     assert whole["material_focus"]["section_count"] == 1
@@ -520,21 +527,23 @@ async def test_material_mode_and_size_changes_preserve_source_and_relevant_posit
 
 @pytest.mark.anyio
 async def test_oversized_whole_material_fails_without_clipping_and_can_recover_in_sections(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult, "Study a long scientific explanation")
+    session = await tutor_session(student, "Study a long scientific explanation")
     text = ("Original synthetic science observation. " * 1300)[:50000]
-    await activity(adult, session, source="reading_text", reference_text=text, reading_mode="whole")
+    await activity(
+        student, session, source="reading_text", reference_text=text, reading_mode="whole"
+    )
     assert worker.run_once(engine)
-    failed = await latest(adult, session)
+    failed = await latest(student, session)
     assert failed["passage"]["text"] == text and not requests
     assert failed["operations"][-1]["status"] == "failed"
     assert "context" in failed["operations"][-1]["safe_error"].lower()
     assert "guided" in failed["operations"][-1]["safe_error"].lower()
-    await activity(adult, session, source="same_passage", reading_mode="guided")
+    await activity(student, session, source="same_passage", reading_mode="guided")
     assert worker.run_once(engine)
-    recovered = await latest(adult, session)
+    recovered = await latest(student, session)
     assert recovered["activity_state"] == "ready"
     assert recovered["passage"]["text"] == text
     assert recovered["material_focus"]["text"] in str(requests[-1].ordered_messages)
@@ -542,16 +551,16 @@ async def test_oversized_whole_material_fails_without_clipping_and_can_recover_i
 
 @pytest.mark.anyio
 async def test_long_unicode_material_passes_both_creation_routes_and_request_bounds_remain(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
     text = "原創科學觀察🌱 " * 5000
     assert 16000 < len(text) <= 50000
-    created = await adult.post(
+    created = await student.post(
         "/api/v1/tutor/sessions",
         content=json.dumps(
             {
-                "learner_id": (await learner_ids(adult))[0],
+                "learner_id": await signed_in_id(student),
                 "topic": "Understand scientific notes",
                 "initial_activity": {"source": "reading_text", "reference_text": text},
             }
@@ -563,7 +572,7 @@ async def test_long_unicode_material_passes_both_creation_routes_and_request_bou
     assert session["problems"][0]["passage"]["text"] == text
     assert worker.run_once(engine)
     # Keep complete Unicode source in storage even if its model byte budget is smaller.
-    another = await activity(adult, session, source="reading_text", reference_text=text)
+    another = await activity(student, session, source="reading_text", reference_text=text)
     assert another["passage"]["text"] == text
 
     async def chunks() -> AsyncIterator[bytes]:
@@ -574,13 +583,13 @@ async def test_long_unicode_material_passes_both_creation_routes_and_request_bou
         ("/api/v1/tutor/sessions", {}),
         (f"/api/v1/tutor/sessions/{session['id']}/activities", {"Content-Length": "1"}),
     ]:
-        too_large = await adult.post(
+        too_large = await student.post(
             path,
             content=chunks(),
             headers={"Content-Type": "application/json", **headers},
         )
         assert too_large.status_code == 413
-    unrelated = await adult.post(
+    unrelated = await student.post(
         f"/api/v1/tutor/sessions/{session['id']}/settings",
         content=b" " * 16385,
         headers={"Content-Type": "application/json"},
@@ -590,13 +599,13 @@ async def test_long_unicode_material_passes_both_creation_routes_and_request_bou
 
 @pytest.mark.anyio
 async def test_long_material_can_continue_past_one_hundred_activities(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
     text = ("A synthetic source paragraph. " * 16 + "\n\n") * 100
-    session = await tutor_session(adult, "Read a long source in short sections")
+    session = await tutor_session(student, "Read a long source in short sections")
     first = await activity(
-        adult, session, source="reading_text", reference_text=text, section_size="short"
+        student, session, source="reading_text", reference_text=text, section_size="short"
     )
     assert worker.run_once(engine)
     with Session(engine) as db:
@@ -620,7 +629,7 @@ async def test_long_material_can_continue_past_one_hundred_activities(
                 )
             )
         db.commit()
-    moved = await activity(adult, session, source="same_passage", section_index=99)
+    moved = await activity(student, session, source="same_passage", section_index=99)
     with Session(engine) as db:
         saved = db.get(ProblemInstance, UUID(moved["id"]))
         assert saved is not None and saved.position == 101
@@ -641,14 +650,14 @@ def previous_activity_payload() -> dict[str, Any]:
 
 @pytest.mark.anyio
 async def test_pre_section_activity_retry_keeps_identity_and_whole_source_focus(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     path = f"/api/v1/tutor/sessions/{session['id']}/activities"
     key = str(uuid4())
     body = {"source": "reading_text", "reference_text": PASSAGE}
-    initial = await adult.post(path, json=body, headers={"Idempotency-Key": key})
+    initial = await student.post(path, json=body, headers={"Idempotency-Key": key})
     assert initial.status_code == 201
     with Session(engine) as db:
         saved = db.get(ProblemInstance, UUID(initial.json()["id"]))
@@ -660,36 +669,36 @@ async def test_pre_section_activity_retry_keeps_identity_and_whole_source_focus(
         } | {"request_digest": digest(previous_activity_payload())}
         db.commit()
 
-    repeated = await adult.post(path, json=body, headers={"Idempotency-Key": key})
+    repeated = await student.post(path, json=body, headers={"Idempotency-Key": key})
     assert repeated.status_code == 201, repeated.text
     assert repeated.json()["id"] == initial.json()["id"]
     assert repeated.json()["material_focus"]["mode"] == "whole"
-    changed = await adult.post(
+    changed = await student.post(
         path,
         json={**body, "reading_mode": "guided"},
         headers={"Idempotency-Key": key},
     )
     assert changed.status_code == 409
     assert worker.run_once(engine)
-    following = await activity(adult, session, source="same_passage", difficulty="challenge")
+    following = await activity(student, session, source="same_passage", difficulty="challenge")
     assert following["material_focus"] == repeated.json()["material_focus"]
     assert following["passage"] == repeated.json()["passage"]
-    reopened = (await adult.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
+    reopened = (await student.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
     assert len(reopened["problems"]) == 2
 
 
 @pytest.mark.anyio
 async def test_pre_section_initial_session_retry_keeps_saved_request_identity(
-    adult: AsyncClient, engine: Engine
+    student: AsyncClient, engine: Engine
 ) -> None:
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
     key = str(uuid4())
     body: dict[str, Any] = {
         "learner_id": learner_id,
         "topic": "Read the seedling notes",
         "initial_activity": {"source": "reading_text", "reference_text": PASSAGE},
     }
-    initial = await adult.post(
+    initial = await student.post(
         "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": key}
     )
     assert initial.status_code == 201
@@ -706,14 +715,14 @@ async def test_pre_section_initial_session_retry_keeps_saved_request_identity(
             }
         )
         db.commit()
-    repeated = await adult.post(
+    repeated = await student.post(
         "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": key}
     )
     assert repeated.status_code == 201, repeated.text
     assert repeated.json()["id"] == initial.json()["id"]
     assert len(repeated.json()["problems"]) == 1
     assert repeated.json()["problems"][0]["id"] == initial.json()["problems"][0]["id"]
-    changed = await adult.post(
+    changed = await student.post(
         "/api/v1/tutor/sessions",
         json={**body, "initial_activity": {**body["initial_activity"], "section_size": "short"}},
         headers={"Idempotency-Key": key},

@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: { manifest: true },
   worker: { format: "es" },
   test: {
     environment: "jsdom",

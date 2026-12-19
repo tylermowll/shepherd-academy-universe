@@ -15,7 +15,10 @@ validation local-first while retaining automatic source CI and explicit hosted
 full checks. Later changes include the
 [December 5 dependency fixes](TASKS.md#t89--refresh-python-dependencies-and-patch-javascript-lint-tools-2026-12-05)
 and [December 19 toolchain and workflow update](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19).
-Publishing these changes leaves the private deployment and its dated evidence intact.
+[T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19)
+enforces learner-only practice and reduces the initial download and public
+cache. Publishing these changes leaves the private deployment and its dated
+evidence intact.
 
 Continue the [release acceptance checklist](ACCEPTANCE.md#items-requiring-the-maintainer):
 review real tutoring through the actual app/worker, use physical phones and

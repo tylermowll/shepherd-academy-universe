@@ -20,7 +20,7 @@ from math_tutor.adapters.db.models import (
     Submission,
 )
 from math_tutor.adapters.db.types import utcnow
-from math_tutor.api.access import Database, Principal, owned_learner
+from math_tutor.api.access import Database, LearnerSession, require_owner
 from math_tutor.api.practice import (
     ACTIVE,
     ProblemPublic,
@@ -224,9 +224,9 @@ def find_receipt(db: Session, learner_id: UUID, key: str) -> TutorRequestReceipt
 
 @router.get("/request-receipts/{key}", response_model=TutorRequestReceiptPublic)
 def request_receipt(
-    key: str, learner_id: UUID, db: Database, actor: Principal
+    key: str, learner_id: UUID, db: Database, actor: LearnerSession
 ) -> TutorRequestReceiptPublic:
-    owned_learner(db, actor, learner_id)
+    require_owner(actor, learner_id)
     receipt = find_receipt(db, learner_id, key)
     if receipt is None:
         raise HTTPException(404, "No accepted request was found. Resolve it before replacing it.")
@@ -235,10 +235,10 @@ def request_receipt(
 
 @router.post("/request-receipts/{key}/resolve", response_model=TutorRequestResolutionPublic)
 def resolve_request(
-    key: str, body: TutorRequestResolutionInput, db: Database, actor: Principal
+    key: str, body: TutorRequestResolutionInput, db: Database, actor: LearnerSession
 ) -> TutorRequestResolutionPublic:
     private_tutoring()
-    owned_learner(db, actor, body.learner_id)
+    require_owner(actor, body.learner_id)
     if not 1 <= len(key) <= 128 or not key.isascii():
         raise HTTPException(422, "A bounded request key is required.")
     receipt = find_receipt(db, body.learner_id, key)
@@ -280,7 +280,7 @@ def private_tutoring() -> None:
         )
 
 
-def owned_tutoring_session(db: Session, actor: Principal, session_id: UUID) -> PracticeSession:
+def owned_tutoring_session(db: Session, actor: LearnerSession, session_id: UUID) -> PracticeSession:
     row = owned_session(db, actor, session_id)
     if row.mode != "ai_tutor":
         raise HTTPException(404, "Tutoring session not found.")
@@ -289,10 +289,10 @@ def owned_tutoring_session(db: Session, actor: Principal, session_id: UUID) -> P
 
 @router.post("/sessions", response_model=TutoringSessionPublic, status_code=201)
 def create_session(
-    body: TutoringSessionInput, request: Request, db: Database, actor: Principal
+    body: TutoringSessionInput, request: Request, db: Database, actor: LearnerSession
 ) -> TutoringSessionPublic:
     private_tutoring()
-    owned_learner(db, actor, body.learner_id)
+    require_owner(actor, body.learner_id)
     if not body.topic.strip():
         raise HTTPException(422, "Choose a topic or describe what you want to practice.")
     if body.initial_activity and body.initial_activity.source == "same_passage":
@@ -343,17 +343,15 @@ def create_session(
 
 
 @router.get("/sessions", response_model=list[TutoringSessionSummaryPublic])
-def sessions(db: Database, actor: Principal) -> list[TutoringSessionSummaryPublic]:
+def sessions(db: Database, actor: LearnerSession) -> list[TutoringSessionSummaryPublic]:
     query = (
         select(PracticeSession, func.count(ProblemInstance.id))
         .outerjoin(ProblemInstance, ProblemInstance.session_id == PracticeSession.id)
-        .where(PracticeSession.mode == "ai_tutor")
+        .where(PracticeSession.mode == "ai_tutor", PracticeSession.learner_id == actor.learner_id)
         .group_by(PracticeSession.id)
         .order_by(PracticeSession.created_at.desc())
         .limit(100)
     )
-    if actor.role != "adult":
-        query = query.where(PracticeSession.learner_id == actor.learner_id)
     return [
         TutoringSessionSummaryPublic(
             id=row.id,
@@ -372,13 +370,13 @@ def sessions(db: Database, actor: Principal) -> list[TutoringSessionSummaryPubli
 
 
 @router.get("/sessions/{session_id}", response_model=TutoringSessionPublic)
-def read_session(session_id: UUID, db: Database, actor: Principal) -> TutoringSessionPublic:
+def read_session(session_id: UUID, db: Database, actor: LearnerSession) -> TutoringSessionPublic:
     return public_session(db, owned_tutoring_session(db, actor, session_id))
 
 
 @router.post("/sessions/{session_id}/settings", response_model=TutoringSessionPublic)
 def settings(
-    session_id: UUID, body: TutorSettingsInput, db: Database, actor: Principal
+    session_id: UUID, body: TutorSettingsInput, db: Database, actor: LearnerSession
 ) -> TutoringSessionPublic:
     private_tutoring()
     row = owned_tutoring_session(db, actor, session_id)
@@ -400,7 +398,11 @@ def settings(
 
 @router.post("/sessions/{session_id}/activities", response_model=ProblemPublic, status_code=201)
 def activity(
-    session_id: UUID, body: TutorActivityInput, request: Request, db: Database, actor: Principal
+    session_id: UUID,
+    body: TutorActivityInput,
+    request: Request,
+    db: Database,
+    actor: LearnerSession,
 ) -> ProblemPublic:
     private_tutoring()
     session = owned_tutoring_session(db, actor, session_id)

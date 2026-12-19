@@ -13,8 +13,16 @@ from test_learning_intents import MATERIAL, capture_tutor
 from test_tutoring import activity, latest
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
-from test_workflows import client, learner_ids, phone_link, photo_bytes, sign_in_learner
+from test_workflows import (
+    client,
+    learner_ids,
+    phone_link,
+    photo_bytes,
+    sign_in_learner,
+    signed_in_id,
+)
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.models import Job, Learner, PracticeSession, TutorTurn
@@ -44,14 +52,14 @@ def current_level(request: ModelRequest) -> dict[str, str]:
     ],
 )
 async def test_optional_level_persists_in_history_and_is_bounded_context_for_generation_and_discussion(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     intent: str,
     level: dict[str, str],
 ) -> None:
     requests = capture_tutor(monkeypatch)
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
     with Session(engine) as db:
         learner = db.get(Learner, UUID(learner_id))
         assert learner
@@ -69,7 +77,7 @@ async def test_optional_level_persists_in_history_and_is_bounded_context_for_gen
             "section_size": "short",
         },
     }
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": str(uuid4())}
     )
     assert response.status_code == 201, response.text
@@ -86,9 +94,9 @@ async def test_optional_level_persists_in_history_and_is_bounded_context_for_gen
     assert "FUTURE_SECTION_MARKER" not in str(generated.ordered_messages)
     if level["subject"] == "other":
         assert level["level"] not in generated.system_instruction
-    current = await latest(adult, saved)
+    current = await latest(student, saved)
     assert current["passage"]["text"] == MATERIAL
-    submitted = await adult.post(
+    submitted = await student.post(
         f"/api/v1/problems/{current['id']}/submissions",
         json={"version": current["version"], "kind": "question", "text": "Explain this concept."},
         headers={"Idempotency-Key": str(uuid4())},
@@ -102,8 +110,8 @@ async def test_optional_level_persists_in_history_and_is_bounded_context_for_gen
     assert "optional context, not assessed ability or age" in reviewed.system_instruction
     if level["subject"] == "other":
         assert level["level"] not in reviewed.system_instruction
-    history = (await adult.get("/api/v1/tutor/sessions")).json()
-    detail = (await adult.get(f"/api/v1/tutor/sessions/{saved['id']}")).json()
+    history = (await student.get("/api/v1/tutor/sessions")).json()
+    detail = (await student.get(f"/api/v1/tutor/sessions/{saved['id']}")).json()
     assert history[0]["learning_level"] == detail["learning_level"] == level
     with Session(engine) as db:
         row = db.get(PracticeSession, UUID(saved["id"]))
@@ -119,14 +127,14 @@ async def test_optional_level_persists_in_history_and_is_bounded_context_for_gen
 
 @pytest.mark.anyio
 async def test_level_settings_preserve_omissions_clear_null_and_leave_prior_replies_unchanged(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = capture_tutor(monkeypatch)
     initial_level = {"subject": "math", "level": "grade_12"}
-    created = await adult.post(
+    created = await student.post(
         "/api/v1/tutor/sessions",
         json={
-            "learner_id": (await learner_ids(adult))[0],
+            "learner_id": await signed_in_id(student),
             "topic": "Synthetic comparison of observations",
             "learning_level": initial_level,
             "initial_activity": {"source": "topic"},
@@ -143,9 +151,9 @@ async def test_level_settings_preserve_omissions_clear_null_and_leave_prior_repl
         prior = db.scalars(select(TutorTurn)).one()
         prior.prompt_version = "activity-v5"
         db.commit()
-    before = (await adult.get(f"/api/v1/tutor/sessions/{saved['id']}")).json()["problems"][0]
+    before = (await student.get(f"/api/v1/tutor/sessions/{saved['id']}")).json()["problems"][0]
     changed_level = {"subject": "other", "level": "  Introductory science  "}
-    settings = await adult.post(
+    settings = await student.post(
         f"/api/v1/tutor/sessions/{saved['id']}/settings",
         json={
             "initiative": "learner_led",
@@ -157,12 +165,12 @@ async def test_level_settings_preserve_omissions_clear_null_and_leave_prior_repl
     normalized_level = {"subject": "other", "level": "Introductory science"}
     assert settings.json()["learning_level"] == normalized_level
     assert settings.json()["problems"][0] == before
-    omitted = await adult.post(
+    omitted = await student.post(
         f"/api/v1/tutor/sessions/{saved['id']}/settings", json={"initiative": "balanced"}
     )
     assert omitted.status_code == 200 and omitted.json()["learning_level"] == normalized_level
-    current = await latest(adult, saved)
-    submission = await adult.post(
+    current = await latest(student, saved)
+    submission = await student.post(
         f"/api/v1/problems/{current['id']}/submissions",
         json={"version": current["version"], "kind": "question", "text": "Explain the next idea."},
         headers={"Idempotency-Key": str(uuid4())},
@@ -171,19 +179,19 @@ async def test_level_settings_preserve_omissions_clear_null_and_leave_prior_repl
     assert worker.run_once(engine)
     assert current_level(requests[-1]) == normalized_level
     assert "Stretch my thinking" in requests[-1].system_instruction
-    await activity(adult, saved, source="topic")
+    await activity(student, saved, source="topic")
     assert worker.run_once(engine)
     assert current_level(requests[-1]) == normalized_level
-    cleared = await adult.post(
+    cleared = await student.post(
         f"/api/v1/tutor/sessions/{saved['id']}/settings",
         json={"initiative": "balanced", "learning_level": None},
     )
     assert cleared.status_code == 200 and cleared.json()["learning_level"] is None
-    await activity(adult, saved, source="topic")
+    await activity(student, saved, source="topic")
     assert worker.run_once(engine)
     assert "Learner-selected subject/level" not in requests[-1].ordered_messages[-1].content
     assert "optional context, not assessed ability or age" not in requests[-1].system_instruction
-    detail = (await adult.get(f"/api/v1/tutor/sessions/{saved['id']}")).json()
+    detail = (await student.get(f"/api/v1/tutor/sessions/{saved['id']}")).json()
     assert detail["problems"][0]["operations"][0] == before["operations"][0]
     assert detail["problems"][0]["problem_text"] == before["problem_text"]
     with Session(engine) as db:
@@ -197,14 +205,14 @@ async def test_level_settings_preserve_omissions_clear_null_and_leave_prior_repl
 
 @pytest.mark.anyio
 async def test_level_request_identity_omits_null_but_retains_subject_and_normalized_course(
-    adult: AsyncClient, engine: Engine
+    student: AsyncClient, engine: Engine
 ) -> None:
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
     body = {"learner_id": learner_id, "topic": "Synthetic canonical request"}
     headers = {"Idempotency-Key": str(uuid4())}
-    first = await adult.post("/api/v1/tutor/sessions", json=body, headers=headers)
+    first = await student.post("/api/v1/tutor/sessions", json=body, headers=headers)
     assert first.status_code == 201
-    again = await adult.post(
+    again = await student.post(
         "/api/v1/tutor/sessions", json={**body, "learning_level": None}, headers=headers
     )
     assert again.status_code == 201 and again.json() == first.json()
@@ -215,20 +223,20 @@ async def test_level_request_identity_omits_null_but_retains_subject_and_normali
         )
         assert "learning_level" not in row.profile_settings
     assert (
-        await adult.post(
+        await student.post(
             "/api/v1/tutor/sessions",
             json={**body, "learning_level": {"subject": "math", "level": "college"}},
             headers=headers,
         )
     ).status_code == 409
     headers = {"Idempotency-Key": str(uuid4())}
-    selected = await adult.post(
+    selected = await student.post(
         "/api/v1/tutor/sessions",
         json={**body, "learning_level": {"subject": "other", "level": "  adult  "}},
         headers=headers,
     )
     assert selected.status_code == 201
-    trimmed = await adult.post(
+    trimmed = await student.post(
         "/api/v1/tutor/sessions",
         json={**body, "learning_level": {"subject": "other", "level": "adult"}},
         headers=headers,
@@ -239,7 +247,7 @@ async def test_level_request_identity_omits_null_but_retains_subject_and_normali
         {"subject": "other", "level": "College biology"},
     ):
         assert (
-            await adult.post(
+            await student.post(
                 "/api/v1/tutor/sessions", json={**body, "learning_level": level}, headers=headers
             )
         ).status_code == 409
@@ -247,14 +255,14 @@ async def test_level_request_identity_omits_null_but_retains_subject_and_normali
 
 @pytest.mark.anyio
 async def test_level_in_photo_material_does_not_bias_transcription(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = capture_tutor(monkeypatch)
     level = {"subject": "math", "level": "grade_k"}
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions",
         json={
-            "learner_id": (await learner_ids(adult))[0],
+            "learner_id": await signed_in_id(student),
             "topic": "Synthetic photograph of study notes",
             "learning_level": level,
             "initial_activity": {"source": "reading_photo"},
@@ -263,7 +271,7 @@ async def test_level_in_photo_material_does_not_bias_transcription(
     )
     assert response.status_code == 201
     saved = response.json()
-    link = await phone_link(adult, saved["problems"][0])
+    link = await phone_link(student, saved["problems"][0])
     async with client(engine) as phone:
         uploaded = await phone.post(
             "/api/v1/phone-upload/photos",
@@ -285,7 +293,7 @@ async def test_level_in_photo_material_does_not_bias_transcription(
 
 @pytest.mark.anyio
 async def test_level_updates_keep_validation_csrf_ownership_and_finished_state_boundaries(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first_id, second_id = await learner_ids(adult)
     body: dict[str, Any] = {
@@ -294,20 +302,20 @@ async def test_level_updates_keep_validation_csrf_ownership_and_finished_state_b
         "learning_level": {"subject": "reading", "level": "grades_k_2"},
     }
     assert (
-        await adult.post(
+        await student.post(
             "/api/v1/tutor/sessions",
             json={**body, "learning_level": {"subject": "reading", "level": "grade_1"}},
             headers={"Idempotency-Key": str(uuid4())},
         )
     ).status_code == 422
     assert (
-        await adult.post(
+        await student.post(
             "/api/v1/tutor/sessions",
             json=body,
             headers={"Idempotency-Key": str(uuid4()), "X-CSRF-Token": "wrong"},
         )
     ).status_code == 403
-    created = await adult.post(
+    created = await student.post(
         "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": str(uuid4())}
     )
     assert created.status_code == 201
@@ -321,15 +329,15 @@ async def test_level_updates_keep_validation_csrf_ownership_and_finished_state_b
         assert (await device.get(f"/api/v1/tutor/sessions/{saved['id']}")).status_code == 404
         assert (await device.get("/api/v1/tutor/sessions")).json() == []
     assert (
-        await adult.post(
+        await student.post(
             url, json={**settings, "learning_level": {"subject": "other", "level": " "}}
         )
     ).status_code == 422
     monkeypatch.setenv("APP_MODE", "demo")
-    assert (await adult.post(url, json=settings)).status_code == 403
+    assert (await student.post(url, json=settings)).status_code == 403
     monkeypatch.setenv("APP_MODE", "private")
-    assert (await adult.post(f"/api/v1/sessions/{saved['id']}/finish")).status_code == 200
-    assert (await adult.post(url, json=settings)).status_code == 409
+    assert (await student.post(f"/api/v1/sessions/{saved['id']}/finish")).status_code == 200
+    assert (await student.post(url, json=settings)).status_code == 409
     with Session(engine) as db:
         row = db.get(PracticeSession, UUID(saved["id"]))
         assert row and row.profile_settings["learning_level"] == body["learning_level"]

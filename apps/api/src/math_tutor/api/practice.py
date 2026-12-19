@@ -24,7 +24,7 @@ from math_tutor.adapters.db.models import (
     TutorTurn,
 )
 from math_tutor.adapters.providers.contracts import FeedbackPublic, ReadingPayload
-from math_tutor.api.access import Database, Principal, owned_learner
+from math_tutor.api.access import Database, LearnerSession, require_owner
 from math_tutor.api.learners import Acknowledged
 from math_tutor.api.schemas import ProblemInstancePublic
 from math_tutor.reading import ActivitySource, MaterialFocus, ReadingPassage, material_focus
@@ -121,7 +121,7 @@ def owned_session(db: Session, actor: DeviceSession, session_id: UUID) -> Practi
     row = db.get(PracticeSession, session_id)
     if row is None:
         raise HTTPException(404, "Not found.")
-    owned_learner(db, actor, row.learner_id)
+    require_owner(actor, row.learner_id)
     return row
 
 
@@ -137,7 +137,7 @@ def owned_operation(db: Session, actor: DeviceSession, operation_id: UUID) -> Su
     row = db.get(Submission, operation_id)
     if row is None:
         raise HTTPException(404, "Not found.")
-    owned_learner(db, actor, row.learner_id)
+    require_owner(actor, row.learner_id)
     return row
 
 
@@ -311,7 +311,7 @@ def assert_available(db: Session, problem: ProblemInstance, version: int) -> Non
 
 @router.post("/problems/{problem_id}/submissions", response_model=OperationPublic, status_code=202)
 def submit(
-    problem_id: UUID, body: SubmissionInput, request: Request, db: Database, actor: Principal
+    problem_id: UUID, body: SubmissionInput, request: Request, db: Database, actor: LearnerSession
 ) -> OperationPublic:
     problem = owned_problem(db, actor, problem_id)
     session = owned_session(db, actor, problem.session_id)
@@ -372,7 +372,7 @@ def submit(
 
 
 @router.post("/sessions/{session_id}/finish", response_model=Acknowledged)
-def finish_session(session_id: UUID, db: Database, actor: Principal) -> Acknowledged:
+def finish_session(session_id: UUID, db: Database, actor: LearnerSession) -> Acknowledged:
     row = owned_session(db, actor, session_id)
     if row.mode != "ai_tutor":
         raise HTTPException(409, "This historical practice is read-only. Start a tutor session.")
@@ -395,12 +395,12 @@ def finish_session(session_id: UUID, db: Database, actor: Principal) -> Acknowle
 
 
 @router.get("/operations/{operation_id}", response_model=OperationPublic)
-def read_operation(operation_id: UUID, db: Database, actor: Principal) -> OperationPublic:
+def read_operation(operation_id: UUID, db: Database, actor: LearnerSession) -> OperationPublic:
     return operation_public(db, owned_operation(db, actor, operation_id))
 
 
 @router.post("/operations/{operation_id}/cancel", response_model=OperationPublic)
-def cancel_operation(operation_id: UUID, db: Database, actor: Principal) -> OperationPublic:
+def cancel_operation(operation_id: UUID, db: Database, actor: LearnerSession) -> OperationPublic:
     row = owned_operation(db, actor, operation_id)
     if row.status == "completed":
         raise HTTPException(409, "Operation already completed.")
@@ -412,7 +412,7 @@ def cancel_operation(operation_id: UUID, db: Database, actor: Principal) -> Oper
 
 
 @router.post("/operations/{operation_id}/retry", response_model=OperationPublic, status_code=202)
-def retry_operation(operation_id: UUID, db: Database, actor: Principal) -> OperationPublic:
+def retry_operation(operation_id: UUID, db: Database, actor: LearnerSession) -> OperationPublic:
     row = owned_operation(db, actor, operation_id)
     job = db.scalar(select(Job).where(Job.submission_id == row.id))
     if not can_retry(db, row, job):

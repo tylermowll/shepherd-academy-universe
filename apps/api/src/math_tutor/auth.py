@@ -1,4 +1,4 @@
-"""Adult authentication primitives for T02.
+"""Authentication and session rules for administrators and learners.
 
 Passwords use Argon2id via the maintained ``argon2-cffi`` implementation.
 Browser sessions are opaque random tokens: only their SHA-256 hash is
@@ -290,19 +290,19 @@ def get_valid_session(db: Session, token: str) -> DeviceSession | None:
     row = db.scalar(
         select(DeviceSession).where(DeviceSession.token_hash == hash_opaque_token(token))
     )
-    if row is None:
-        return None
-    if row.revoked_at is not None:
-        return None
-    if row.expires_at <= utcnow():
-        return None
-    if row.role == "adult" and row.administrator is None:
-        return None
-    if row.role == "learner":
-        learner = db.get(Learner, row.learner_id)
-        if learner is None or not learner.enabled or learner.deleted_at is not None:
-            return None
-    return row
+    return row if row is not None and session_is_active(db, row) else None
+
+
+def session_is_active(db: Session, row: DeviceSession) -> bool:
+    """Apply the same account and session checks to cookies and phone-link issuers."""
+    if row.revoked_at is not None or row.expires_at <= utcnow():
+        return False
+    if row.role == "adult":
+        return row.administrator is not None
+    if row.role != "learner" or row.learner_id is None:
+        return False
+    learner = db.get(Learner, row.learner_id)
+    return learner is not None and learner.enabled and learner.deleted_at is None
 
 
 def revoke_session(db: Session, row: DeviceSession) -> None:

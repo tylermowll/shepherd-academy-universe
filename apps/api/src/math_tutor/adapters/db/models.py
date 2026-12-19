@@ -1,12 +1,4 @@
-"""Persistence models for the practice and authentication slices.
-
-T01 added the assignment-side entities (practice sessions holding ordered
-problem instances). T02 adds the adult administrator and opaque
-device-session entities; pairing, attempts, jobs, and provider tables land
-in the task that first uses them. ``PracticeSession.learner_id`` and
-``DeviceSession.learner_id`` gain their foreign keys to the learner table
-in T03.
-"""
+"""Private persistence models for accounts, practice, jobs and provider policy."""
 
 from __future__ import annotations
 
@@ -243,15 +235,13 @@ class Administrator(Base):
 
 
 class DeviceSession(Base):
-    """One authenticated browser session (T02).
+    """One authenticated browser session.
 
     Only the SHA-256 hash of the opaque cookie token is stored, so a database
     read alone cannot impersonate the holder. ``csrf_token`` is a per-session
     random value echoed back in the ``X-CSRF-Token`` header on state-changing
-    requests. ``revoked_at`` marks logout/revocation; ``learner_id`` stays a
-    plain identifier until T03 adds the learner table and its foreign key.
-    The ``role`` column accepts future learner sessions; T02 creates ``adult``
-    rows only and authorizes them accordingly.
+    requests. ``revoked_at`` marks logout or revocation. Each row references
+    exactly one administrator or learner, consistent with its sign-in role.
     """
 
     __tablename__ = "device_session"

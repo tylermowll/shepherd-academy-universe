@@ -3,6 +3,34 @@ import { expect, test } from "@playwright/test";
 import { createActivity, login, startTutor } from "./support";
 import type { Schema } from "../../apps/web/src/client";
 
+test("unavailable math keeps the escaped task and phone controls intact", async ({
+  page,
+}) => {
+  const text = "Compare $<img src=x>$ and $1+1$.";
+  await page.route("**/api/v1/phone-upload", (route) =>
+    route.fulfill({
+      json: {
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        received: false,
+        problem_text: text,
+        processing: "Synthetic photo reader.",
+      } satisfies Schema<"PhoneUploadInfo">,
+    }),
+  );
+  const chunk = "**/assets/InlineMath-*.js";
+  await page.route(chunk, (route) => route.abort());
+  const failure = page.waitForEvent("requestfailed", (request) =>
+    request.url().includes("/assets/InlineMath-"),
+  );
+  await page.goto("/#capture=synthetic-render-failure");
+  await failure;
+  const task = page.getByRole("region", { name: "Photo task" });
+  await expect(task).toContainText(text);
+  await expect(task.locator("img")).toHaveCount(0);
+  await expect(page.getByLabel("Take or choose a photo")).toBeEnabled();
+  expect(await page.evaluate(() => location.hash)).toBe("#capture");
+});
+
 test("phone tasks render math and keep long text and formulas within a narrow page", async ({
   page,
 }) => {

@@ -1,7 +1,19 @@
-import { QRCodeSVG } from "qrcode.react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError, newKey, type Schema } from "./client";
 import { ContextHelp } from "./Help";
+
+function CodeUnavailable() {
+  return (
+    <p role="alert">
+      The QR code could not load. You can still open the photo page or cancel
+      this link.
+    </p>
+  );
+}
+
+const PhotoCode = lazy(() =>
+  import("./PhotoCode").catch(() => ({ default: CodeUnavailable })),
+);
 
 type Props = {
   problem: string;
@@ -106,13 +118,9 @@ export function PhoneLink({ problem, version, disabled, act, onHelp }: Props) {
       {link && !disabled && !expired && (
         <div className="phone-link-details">
           <h4>Scan with your phone camera</h4>
-          <QRCodeSVG
-            value={link.url}
-            size={256}
-            marginSize={4}
-            level="M"
-            title="Scan to photograph your work"
-          />
+          <Suspense fallback={<p>Loading QR code…</p>}>
+            <PhotoCode url={link.url} />
+          </Suspense>
           <p>
             Open the link, take a photo, and send it. Its reading and feedback
             will appear with this activity.

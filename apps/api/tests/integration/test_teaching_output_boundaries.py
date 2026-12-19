@@ -13,6 +13,7 @@ from test_tutoring import activity, install_tutor, latest, tutor_session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.models import (
@@ -40,15 +41,15 @@ from math_tutor.tutoring import finish_model, make_request
 @pytest.mark.anyio
 @pytest.mark.parametrize("purpose", ["generate", "review"])
 async def test_blank_model_output_fails_without_losing_the_saved_request(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, purpose: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, purpose: str
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     if purpose == "review":
         assert worker.run_once(engine)
-        current = await latest(adult, session)
-        response = await adult.post(
+        current = await latest(student, session)
+        response = await student.post(
             f"/api/v1/problems/{current['id']}/submissions",
             json={"version": current["version"], "text": "Why should the comparison be fair?"},
             headers={"Idempotency-Key": str(uuid4())},
@@ -84,7 +85,7 @@ async def test_blank_model_output_fails_without_losing_the_saved_request(
 
     monkeypatch.setattr(worker, "complete", blank)
     assert worker.run_once(engine)
-    result = await latest(adult, session)
+    result = await latest(student, session)
     operation = result["operations"][-1]
     assert operation["status"] == "failed" and operation["error_code"] == "malformed_output"
     assert operation["feedback"] is None and operation["message"] is None
@@ -108,11 +109,15 @@ async def test_blank_model_output_fails_without_losing_the_saved_request(
     ],
 )
 async def test_rephrased_homework_or_answer_criterion_fails_without_accepting_original_task(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, criterion: str, error: str
+    student: AsyncClient,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    criterion: str,
+    error: str,
 ) -> None:
     reference = "Solve 3x + 4 = 19 and explain your steps."
-    session = await tutor_session(adult, "Algebra")
-    await activity(adult, session, source="reference_text", reference_text=reference)
+    session = await tutor_session(student, "Algebra")
+    await activity(student, session, source="reference_text", reference_text=reference)
 
     def hostile(_provider: ProviderConfig, request: ModelRequest) -> ModelResult:
         return ModelResult(
@@ -131,7 +136,7 @@ async def test_rephrased_homework_or_answer_criterion_fails_without_accepting_or
 
     monkeypatch.setattr(worker, "complete", hostile)
     assert worker.run_once(engine)
-    result = await latest(adult, session)
+    result = await latest(student, session)
     assert result["activity_state"] == "generating"
     assert result["success_criteria"] == []
     assert result["operations"][-1]["status"] == "failed"
@@ -141,15 +146,15 @@ async def test_rephrased_homework_or_answer_criterion_fails_without_accepting_or
 
 @pytest.mark.anyio
 async def test_sufficient_feedback_with_compulsory_extra_work_is_rejected_and_submission_survives(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    initial = await latest(adult, session)
+    initial = await latest(student, session)
     text = "Record height each day and compare growth over the same week."
-    response = await adult.post(
+    response = await student.post(
         f"/api/v1/problems/{initial['id']}/submissions",
         json={"version": initial["version"], "text": text},
         headers={"Idempotency-Key": str(uuid4())},
@@ -183,7 +188,7 @@ async def test_sufficient_feedback_with_compulsory_extra_work_is_rejected_and_su
 
     monkeypatch.setattr(worker, "complete", hostile)
     assert worker.run_once(engine)
-    result = await latest(adult, session)
+    result = await latest(student, session)
     saved = result["operations"][-1]
     assert saved["status"] == "failed" and saved["error_code"] == "malformed_output"
     assert saved["text"] == text and saved["feedback"] is None and saved["verdict"] is None
@@ -213,10 +218,10 @@ async def test_sufficient_feedback_with_compulsory_extra_work_is_rejected_and_su
     ],
 )
 async def test_distinct_force_example_can_reuse_the_reference_formula(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, reference: str, task: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, reference: str, task: str
 ) -> None:
-    session = await tutor_session(adult, "Science: apply a supplied relationship")
-    await activity(adult, session, source="reference_text", reference_text=reference)
+    session = await tutor_session(student, "Science: apply a supplied relationship")
+    await activity(student, session, source="reference_text", reference_text=reference)
 
     def distinct(_provider: ProviderConfig, request: ModelRequest) -> ModelResult:
         return ModelResult(
@@ -237,7 +242,7 @@ async def test_distinct_force_example_can_reuse_the_reference_formula(
 
     monkeypatch.setattr(worker, "complete", distinct)
     assert worker.run_once(engine)
-    result = await latest(adult, session)
+    result = await latest(student, session)
     assert result["activity_state"] == "ready" and result["problem_text"] == task
     assert result["operations"][-1]["status"] == "completed"
 

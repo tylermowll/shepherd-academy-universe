@@ -40,6 +40,59 @@ function processingLocation(provider?: Schema<"ProviderPublic">) {
   return provider.boundary;
 }
 
+// Scoped to the signed-in administrator. Switching accounts unmounts the
+// entire list, selection and any pending refreshes with the workspace.
+export default function Management(
+  props: Pick<
+    Props,
+    "page" | "onNavigate" | "act" | "administrator" | "onSessionChange"
+  >,
+) {
+  const [learner, setLearner] = useState("");
+  const [learners, setLearners] = useState<Schema<"LearnerPublic">[]>([]);
+  const [failed, setFailed] = useState(false);
+  const sequence = useRef(0);
+  const refresh = useCallback(async () => {
+    const current = ++sequence.current;
+    const rows = await api<Schema<"LearnerPublic">[]>("/admin/learners");
+    if (current !== sequence.current) return;
+    setFailed(false);
+    setLearners(rows);
+    setLearner((id) => (rows.some((row) => row.id === id) ? id : ""));
+  }, []);
+  // LearnerAccounts handles failures after saved changes itself.
+  const loadList = useCallback(() => {
+    const request = refresh();
+    const current = sequence.current;
+    return request.catch(() => {
+      if (current === sequence.current) setFailed(true);
+    });
+  }, [refresh]);
+  useEffect(() => {
+    void loadList();
+    return () => {
+      sequence.current += 1;
+    };
+  }, [loadList]);
+  return (
+    <>
+      {failed && props.page === "learners" && (
+        <p role="alert" className="error">
+          Could not load learners.{" "}
+          <button onClick={() => void props.act(loadList)}>Try again</button>
+        </p>
+      )}
+      <AdultPanel
+        {...props}
+        learner={learner}
+        learners={learners}
+        onLearner={setLearner}
+        onRefresh={refresh}
+      />
+    </>
+  );
+}
+
 export function AdultPanel({
   learner,
   learners,

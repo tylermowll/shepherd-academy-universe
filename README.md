@@ -126,6 +126,9 @@ apply before more work is processed.
 Administrators who also study create a separate learner account. Administrator
 pages manage accounts, connections, exports, revocation and deletion; learner
 pages show **Practice**, **History** and **Help**.
+The API requires the learner's sign-in to open or change their practice.
+Administrators can review saved work through an export. Saved work identifies
+an account and cannot prove who typed an answer or sent a photo.
 
 **Management** and **Learning** are separate views in this app. Management has
 **Users**, **Settings** and **Help**, with a **Learner sign-in** link to study.
@@ -267,12 +270,16 @@ the request reference; use **History** for already saved work. The phone upload
 page has its own recovery flow.
 
 App updates wait while requests are pending and warn about unsent drafts.
-Service-worker caches contain public assets only. Submitted work is retained on
-the server; history defaults to 30 days. Processed photos are deleted, and
-failed/unprocessed photos expire within 24 hours. The worker enforces retention.
+The installed app saves a small public shell. Learning and Management load
+after sign-in. Formulas and QR codes load their renderers on demand. If a
+workspace fails to load, check the connection and reload when it is safe to
+discard unsaved forms. Tutoring and saved work require the server.
+
+By default, the server keeps history for 30 days after a session's last
+update. The worker deletes processed photos and expires failed or unprocessed
+photos within 24 hours.
 Model-call records store status, timing and available token counts without
-raw prompts, images, responses or keys. The installed web app caches public files;
-tutoring and saved work require the server. See the [specification](docs/SPECIFICATION.md) for
+raw prompts, images, responses or keys. See the [specification](docs/SPECIFICATION.md) for
 architecture and data boundaries.
 
 Run one API process and one worker on the same computer, with a database on its

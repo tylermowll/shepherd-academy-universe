@@ -24,8 +24,9 @@ checks. This is the last recorded observation, not a new inspection of the host.
 
 Subsequent CI, dependency and documentation updates have their own scope.
 See [T90](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19)
-for current source, fixture and package checks. Deployment receipts from T84
-cover only that earlier image.
+for the toolchain, fixture and package checks. [T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19)
+records the subsequent authorization and loading changes. Deployment receipts
+from T84 cover only that earlier image.
 
 | Evidence                                                                                                               | Recorded result                                                                                                                                                                                                 | Limits                                                                                                                                                                                            |
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -52,6 +53,8 @@ test coverage; it does not report a new test run.
 | Full photo reading precedes feedback; clear work continues automatically; uncertainty that prevents useful feedback receives specific advice and remains labeled uncertain in conversation | `apps/api/tests/unit/test_images.py`; tutoring integration tests; `tests/smoke/phone-navigation.spec.ts`                                                                                                   |
 | Duplicate requests, lost acknowledgments and current-tab/reload recovery preserve work; resolving an absent request blocks delayed acceptance                                              | `apps/api/tests/integration/test_request_recovery.py`; `tests/smoke/request-recovery.spec.ts`                                                                                                              |
 | Browser-first owner setup, separate learner sign-ins, revocation and cross-account isolation                                                                                               | `apps/api/tests/integration/test_browser_setup.py`, `test_owner_setup.py`, `test_auth_sessions.py`; `tests/smoke/setup.spec.ts`, `accounts.spec.ts`                                                        |
+| Only the owner can use private practice. Check role, ownership, phone issuer, revocation during decoding, duplicate uploads and rollback.                                                  | `apps/api/tests/integration/test_practice_authorization.py`, `test_photo_concurrency.py`, `test_reading.py`, `test_workflows.py`                                                                           |
+| Public shell budget, role-specific requests, deferred math, load failures and update guards during recovery                                                                                | `scripts/build-pwa.mjs`, `tests/smoke/bootstrap.spec.ts`, `phone-navigation.spec.ts`, `request-recovery.spec.ts`                                                                                           |
 | Rejected reference-photo discussion stays uncertain; retries reflect current activity/version; age-group corrections preserve history and stop pending work                                | `apps/api/tests/integration/test_tutoring.py`, `test_workflows.py`, `test_learner_accounts.py`; `apps/web/tests/Tutor.test.tsx`, `LearnerAccounts.test.tsx`                                                |
 | Saved learning intent guides tutoring; one adaptive form preserves drafts and submits the initial activity atomically; session completion shows saved work                                 | `apps/api/tests/integration/test_learning_intents.py`; `apps/web/tests/Tutor.test.tsx`, `Reading.test.tsx`; `tests/smoke/practice-start.spec.ts`, `tutor.spec.ts`, `reading.spec.ts`, `navigation.spec.ts` |
 | History lists summaries without transferring retained conversations; selected work and processing disclosures still refresh                                                                | `apps/api/tests/integration/test_tutoring_history.py`; `apps/web/tests/Tutor.test.tsx`                                                                                                                     |
@@ -127,15 +130,12 @@ revision, assignment-answer disclosure, uncertainty and genuine handwriting.
 Set acceptable failure criteria before reviewing results. More adapters or a
 larger mock suite do not close this gap.
 
-Resolve administrator authorship before treating saved work as learner evidence.
-D013 and SPECIFICATION section 9 direct administrators to synthetic probes and
-exports, but the current HTTP ownership helper also permits administrators to
-create and change managed learners' practice. The UI hides those controls;
-the backend and administrator-based integration fixtures permit them. Prefer
-learner-only practice mutations; if adult assistance on behalf of a learner is
-required, specify explicit actor attribution and audit behavior first. Existing
-administrator export and credential-reset authority limits the confidentiality
-impact, but does not resolve evidence attribution.
+The administrator authorship decision is closed by
+[D018](DECISIONS.md#d018--learner-authority-for-private-practice-2026-12-19).
+Practice requires the owning learner. An administrator can still export work
+and reset passwords. A learner can delegate a photo. Treat history as account
+activity, with no assertion about individual authorship or retroactive
+attribution of older work.
 
 Review the blanket prohibition on solving the app's own generated practice
 activity. `tutoring.TEACHING` applies it alongside the assignment-reference rule,

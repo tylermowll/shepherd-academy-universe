@@ -1,4 +1,4 @@
-"""Adult session endpoints for T02.
+"""Administrator and learner session endpoints.
 
 Routes (all under ``/api/v1/auth``):
 

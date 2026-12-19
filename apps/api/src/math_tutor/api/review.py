@@ -13,7 +13,7 @@ from math_tutor.adapters.db.models import (
     PracticeSession,
     ProblemInstance,
 )
-from math_tutor.api.access import Adult, Database, Principal, owned_learner
+from math_tutor.api.access import Adult, Database, LearnerSession, managed_learner, require_owner
 from math_tutor.api.learners import Acknowledged, LearnerPublic
 from math_tutor.api.practice import SessionPublic, session_public
 from math_tutor.api.tutoring import TutoringSessionPublic, public_session
@@ -36,7 +36,7 @@ class LearnerExport(BaseModel):
 
 @router.post("/admin/learners/{learner_id}/export", response_model=LearnerExport)
 def export(learner_id: UUID, response: Response, db: Database, actor: Adult) -> LearnerExport:
-    learner = owned_learner(db, actor, learner_id)
+    learner = managed_learner(db, actor, learner_id)
     db.add(
         AuditEvent(actor_id=actor.administrator_id, action="learner_export", subject_id=learner_id)
     )
@@ -74,7 +74,7 @@ def export(learner_id: UUID, response: Response, db: Database, actor: Adult) -> 
 def delete_learner(learner_id: UUID, db: Database, actor: Adult) -> Acknowledged:
     if db.get(DeletionTombstone, learner_id) is not None:
         return Acknowledged()
-    learner = owned_learner(db, actor, learner_id)
+    learner = managed_learner(db, actor, learner_id)
     record_deletion(db, learner)
     db.add(
         AuditEvent(actor_id=actor.administrator_id, action="learner_delete", subject_id=learner_id)
@@ -94,13 +94,13 @@ class Features(BaseModel):
 
 
 @router.get("/learners/{learner_id}/features", response_model=Features)
-def features(learner_id: UUID, db: Database, actor: Principal) -> Features:
+def features(learner_id: UUID, db: Database, actor: LearnerSession) -> Features:
     import os
 
     from math_tutor.adapters.providers.contracts import ProviderError
     from math_tutor.providers import authorize_route, effective_configuration
 
-    owned_learner(db, actor, learner_id)
+    require_owner(actor, learner_id)
     available, status = (
         True,
         "Clear photo readings continue automatically; unclear work gets specific retake advice.",

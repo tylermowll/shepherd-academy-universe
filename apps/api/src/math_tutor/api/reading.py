@@ -5,7 +5,13 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from math_tutor.api.access import Database, Principal, owned_learner, principal
+from math_tutor.api.access import (
+    Database,
+    LearnerSession,
+    Principal,
+    require_owner,
+    revalidate_learner,
+)
 from math_tutor.published_library import (
     LevelFilter,
     LibraryImportError,
@@ -61,12 +67,12 @@ def sources(
 
 @router.post("/import", response_model=SourceImportPublic)
 def load_source(
-    body: SourceImportInput, request: Request, db: Database, actor: Principal
+    body: SourceImportInput, request: Request, db: Database, actor: LearnerSession
 ) -> SourceImportPublic:
     from math_tutor.api.tutoring import private_tutoring
 
     private_tutoring()
-    owned_learner(db, actor, body.learner_id)
+    require_owner(actor, body.learner_id)
     if body.source_id != "nasa_news":
         try:
             passage = local_passage(db, body.source_id)
@@ -87,11 +93,8 @@ def load_source(
             502,
             "The published source could not be loaded. Try again or paste a passage you have permission to use.",
         ) from None
-    # Dependency sessions retain objects across commit. Refresh the original
-    # principal before rechecking a revocation made while fetching the source.
-    db.expire_all()
-    current = principal(request, db)
-    owned_learner(db, current, body.learner_id)
+    current = revalidate_learner(request, db)
+    require_owner(current, body.learner_id)
     return SourceImportPublic(
         passages=[sign_source(passage, body.learner_id) for passage in passages]
     )

@@ -62,7 +62,9 @@ describe("phone camera permission", () => {
     render(<PhoneCapture token={"a".repeat(64)} />);
     const task = await screen.findByRole("region", { name: "Photo task" });
     expect(task.querySelector("strong")).toHaveTextContent("halves");
-    expect(task.querySelector(".katex math")).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(task.querySelector(".katex math")).not.toBeNull(),
+    );
     expect(task.querySelector(".katex-html")).not.toHaveTextContent("\\frac");
     expect(task).toHaveTextContent('<img src="untrusted" onerror="run()">');
     expect(task.querySelector("img")).toBeNull();
@@ -147,7 +149,9 @@ describe("phone camera permission", () => {
     expect(
       screen.getByRole("link", { name: "Open photo page" }),
     ).toHaveAttribute("href", link.url);
-    expect(document.querySelector(".phone-link svg")).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".phone-link svg")).not.toBeNull(),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Cancel phone link" }));
     await vi.waitFor(() =>
       expect(

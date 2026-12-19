@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,8 +14,7 @@ import {
   setIdentity,
   type Schema,
 } from "./client";
-import { AdultPanel } from "./AdultPanel";
-import { Tutor } from "./Tutor";
+import { readRememberedRequest } from "./request-recovery";
 import { UpdateNotice } from "./UpdateNotice";
 import { ContextHelp, HelpPage } from "./Help";
 import {
@@ -28,6 +29,27 @@ import {
 import { Setup } from "./Setup";
 import { SignInAccounts } from "./SignInAccounts";
 import { captureSetupAuthority, type SetupAuthority } from "./setup-authority";
+
+// A tab can outlive the version of the assets on the server. Never reload
+// automatically or replace the navigation and account controls on failure.
+function WorkspaceUnavailable() {
+  return (
+    <p className="error" role="alert">
+      Could not load this workspace. Check your connection and reload the page
+      when you’re ready. Unsaved forms will be lost.
+    </p>
+  );
+}
+
+const Management = lazy(() =>
+  import("./AdultPanel").catch(() => ({ default: WorkspaceUnavailable })),
+);
+const Tutor = lazy(() =>
+  import("./Tutor").then(
+    ({ Tutor }) => ({ default: Tutor }),
+    () => ({ default: WorkspaceUnavailable }),
+  ),
+);
 
 const pageNames: Record<Page, string> = {
   practice: "Practice",
@@ -87,18 +109,20 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
   const needsSignInRefresh = useRef(false);
   const passwordInput = useRef<HTMLInputElement>(null);
   const [offline, setOffline] = useState(!navigator.onLine);
-  const [learner, setLearner] = useState("");
+  const learner = identity?.role === "learner" ? identity.learner_id : null;
   const [busy, setBusy] = useState(false);
-  const [tutorBusy, setTutorBusy] = useState(false);
+  const [tutorWorking, setTutorBusy] = useState<boolean | null>(null);
+  // A waiting update can appear before the learner module has loaded and
+  // reported its first busy state. Protect that learner’s interrupted work.
+  const tutorBusy =
+    tutorWorking ?? (!!learner && !!readRememberedRequest(learner));
   const [tutorDraft, setTutorDraft] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [accountVersion, setAccountVersion] = useState(0);
   const accountGeneration = useRef(0);
   const actionsInFlight = useRef(0);
-  const leavingAccount = useRef(false);
+  const logout = useRef<"pending" | "confirmed" | null>(null);
   const [location, setLocation] = useState(readLocation);
-  const [learners, setLearners] = useState<Schema<"LearnerPublic">[]>([]);
-  const learnerSequence = useRef(0);
   const workspace = useRef<HTMLDivElement>(null);
   const scrollToTop = useRef(false);
   const isAdult = identity?.authenticated === true && identity.role === "adult";
@@ -270,43 +294,27 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
     signInTitle,
     showHelp,
   ]);
-  const refreshLearners = useCallback(async () => {
-    const sequence = ++learnerSequence.current;
-    const rows = await api<Schema<"LearnerPublic">[]>("/admin/learners");
-    if (sequence !== learnerSequence.current) return;
-    setLearners(rows);
-    setLearner((current) =>
-      rows.some((row) => row.id === current) ? current : "",
-    );
-  }, []);
   useEffect(() => {
     if (!busy && !tutorBusy && !tutorDraft) return;
     const protectWork = (event: BeforeUnloadEvent) => {
-      if (leavingAccount.current) return;
+      if (logout.current === "confirmed") return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", protectWork);
     return () => window.removeEventListener("beforeunload", protectWork);
   }, [busy, tutorBusy, tutorDraft]);
-  const chooseLearner = (id: string) => setLearner(id);
   const refresh = useCallback(async () => {
     const session = await api<Schema<"SessionStatus">>("/auth/session");
     if (session.authenticated || !session.setup_required) clearSetupToken();
     setIdentity(session.csrf_token, session.authenticated);
     setSession(session);
-    setLearner((current) =>
-      session.role === "adult" ? current : (session.learner_id ?? ""),
-    );
-    if (session.authenticated && session.role === "adult")
-      await refreshLearners();
-  }, [refreshLearners, clearSetupToken]);
+  }, [clearSetupToken]);
   const setupComplete = useCallback(
     (session: Schema<"SessionStatus">) => {
       clearSetupToken();
       setIdentity(session.csrf_token, session.authenticated);
       setSession(session);
-      setLearner(session.learner_id ?? "");
       navigate("settings");
       void refresh().catch(() => {
         setError(
@@ -327,9 +335,23 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
       );
     });
   }, [clearSetupToken, refresh]);
+  const finishLogout = useCallback(() => {
+    logout.current = "confirmed";
+    accountGeneration.current += 1;
+    actionsInFlight.current = 0;
+    setIdentity("");
+    setSession(null);
+    window.location.replace(window.location.pathname);
+  }, []);
   useEffect(
     () =>
       onAuthenticationLost(() => {
+        // A workspace request can observe the revocation before the logout
+        // receipt arrives. Complete the requested exit in either order.
+        if (logout.current === "pending") {
+          finishLogout();
+          return;
+        }
         accountGeneration.current += 1;
         actionsInFlight.current = 0;
         setAccountVersion((current) => current + 1);
@@ -337,10 +359,7 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
         setSignInError("");
         needsSignInRefresh.current = false;
         setSession(null);
-        setLearner("");
-        learnerSequence.current += 1;
-        setLearners([]);
-        setTutorBusy(false);
+        setTutorBusy(null);
         setTutorDraft(false);
         setBusy(false);
         window.history.replaceState(
@@ -353,7 +372,7 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
           setError("Your session ended. Select Try again to load sign-in.");
         });
       }),
-    [refresh, clearSetupToken],
+    [refresh, clearSetupToken, finishLogout],
   );
   const act = useCallback(async (action: () => Promise<void>) => {
     const generation = accountGeneration.current;
@@ -377,22 +396,6 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
     }
   }, []);
   useEffect(() => {
-    if (!isAdult) return;
-    let canceled = false;
-    void refreshLearners().catch((cause: unknown) => {
-      if (!canceled)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load learners. Select Try again to reload the list.",
-        );
-    });
-    return () => {
-      canceled = true;
-      learnerSequence.current += 1;
-    };
-  }, [isAdult, accountVersion, refreshLearners]);
-  useEffect(() => {
     let canceled = false;
     void api<Schema<"SessionStatus">>("/auth/session")
       .then((session) => {
@@ -400,7 +403,6 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
         if (session.authenticated || !session.setup_required) clearSetupToken();
         setIdentity(session.csrf_token, session.authenticated);
         setSession(session);
-        setLearner(session.learner_id ?? "");
       })
       .catch(() => {
         if (!canceled)
@@ -460,12 +462,14 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
               disabled={signingIn}
               onClick={() =>
                 void act(async () => {
-                  await api("/auth/logout", "POST");
-                  leavingAccount.current = true;
-                  setIdentity("");
-                  setSession(null);
-                  setLearner("");
-                  window.location.replace(window.location.pathname);
+                  if (logout.current) return;
+                  logout.current = "pending";
+                  try {
+                    await api("/auth/logout", "POST");
+                    finishLogout();
+                  } finally {
+                    if (logout.current === "pending") logout.current = null;
+                  }
                 })
               }
             >
@@ -693,13 +697,10 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
                         accountGeneration.current += 1;
                         actionsInFlight.current = 0;
                         setAccountVersion((current) => current + 1);
-                        learnerSequence.current += 1;
                         clearSetupToken();
                         setIdentity(session.csrf_token, session.authenticated);
-                        setLearners([]);
                         setSession(session);
-                        setLearner(session.learner_id ?? "");
-                        setTutorBusy(false);
+                        setTutorBusy(null);
                         setTutorDraft(false);
                         setBusy(false);
                         setError("");
@@ -829,39 +830,41 @@ export function App({ setupAuthority }: { setupAuthority?: SetupAuthority }) {
                 </div>
               </div>
             )}
-            {isAdult && (
-              <AdultPanel
-                learner={learner}
-                onLearner={chooseLearner}
-                learners={learners}
-                onRefresh={refreshLearners}
-                page={
-                  page === "learners" || page === "settings" ? page : "help"
-                }
-                onNavigate={navigate}
-                act={act}
-                administrator={identity.login_name ?? "Administrator"}
-                onSessionChange={(session) => {
-                  setIdentity(session.csrf_token, session.authenticated);
-                  setSession(session);
-                }}
-              />
-            )}
-            {learner && !isAdult && (
-              <div hidden={!tutorVisible}>
-                <Tutor
-                  key={learner}
-                  learner={learner}
-                  act={act}
-                  offline={offline}
-                  page={page === "history" ? "history" : "practice"}
-                  active={tutorVisible}
+            <Suspense
+              fallback={
+                page !== "help" && <p role="status">Loading workspace…</p>
+              }
+            >
+              {isAdult && (
+                <Management
+                  page={
+                    page === "learners" || page === "settings" ? page : "help"
+                  }
                   onNavigate={navigate}
-                  onBusyChange={setTutorBusy}
-                  onDraftChange={setTutorDraft}
+                  act={act}
+                  administrator={identity.login_name ?? "Administrator"}
+                  onSessionChange={(session) => {
+                    setIdentity(session.csrf_token, session.authenticated);
+                    setSession(session);
+                  }}
                 />
-              </div>
-            )}
+              )}
+              {learner && (
+                <div hidden={!tutorVisible}>
+                  <Tutor
+                    key={learner}
+                    learner={learner}
+                    act={act}
+                    offline={offline}
+                    page={page === "history" ? "history" : "practice"}
+                    active={tutorVisible}
+                    onNavigate={navigate}
+                    onBusyChange={setTutorBusy}
+                    onDraftChange={setTutorDraft}
+                  />
+                </div>
+              )}
+            </Suspense>
           </div>
         )}
       </div>

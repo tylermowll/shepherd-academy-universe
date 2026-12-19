@@ -11,8 +11,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
-from test_workflows import client, learner_ids, sign_in_learner
+from test_workflows import client, learner_ids, sign_in_learner, signed_in_id
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor.adapters.db.models import PracticeSession, ProblemInstance, Submission, TutorTurn
 from math_tutor.adapters.db.types import utcnow
@@ -20,9 +21,9 @@ from math_tutor.adapters.db.types import utcnow
 
 @pytest.mark.anyio
 async def test_history_summaries_do_not_read_or_serialize_retained_work(
-    adult: AsyncClient, engine: Engine
+    student: AsyncClient, engine: Engine
 ) -> None:
-    owner = UUID((await learner_ids(adult))[0])
+    owner = UUID(await signed_in_id(student))
     passage = "Synthetic retained passage. " * 1700
     work = "Synthetic retained learner response. " * 200
     now = utcnow()
@@ -79,7 +80,7 @@ async def test_history_summaries_do_not_read_or_serialize_retained_work(
 
     event.listen(engine, "before_cursor_execute", record_select)
     try:
-        response = await adult.get("/api/v1/tutor/sessions")
+        response = await student.get("/api/v1/tutor/sessions")
     finally:
         event.remove(engine, "before_cursor_execute", record_select)
     assert response.status_code == 200, response.text
@@ -114,7 +115,7 @@ async def test_history_summaries_do_not_read_or_serialize_retained_work(
     assert not any("FROM tutor_turn" in statement for statement in statements)
     assert not any("FROM interpretation" in statement for statement in statements)
 
-    detail = await adult.get(f"/api/v1/tutor/sessions/{selected_id}")
+    detail = await student.get(f"/api/v1/tutor/sessions/{selected_id}")
     assert detail.status_code == 200
     assert detail.json()["created_at"] == summaries[0]["created_at"]
     assert datetime.fromisoformat(summaries[0]["created_at"]) == now + timedelta(seconds=99)
@@ -124,10 +125,10 @@ async def test_history_summaries_do_not_read_or_serialize_retained_work(
 
 @pytest.mark.anyio
 async def test_owned_response_metadata_exposes_version_without_private_provider_data(
-    adult: AsyncClient, engine: Engine
+    adult: AsyncClient, student: AsyncClient, engine: Engine
 ) -> None:
     owner, outsider = (UUID(value) for value in (await learner_ids(adult))[:2])
-    created = await adult.post(
+    created = await student.post(
         "/api/v1/tutor/sessions",
         json={"learner_id": str(owner), "topic": "Synthetic response provenance"},
         headers={"Idempotency-Key": str(uuid4())},

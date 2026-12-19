@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 from test_tutoring import activity, tutor_session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
-from test_workflows import client, learner_ids, sign_in_learner
+from test_workflows import client, learner_ids, sign_in_learner, signed_in_id
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor.adapters.db.models import PublishedText
 from math_tutor.published_library import LibraryImportError, import_library
@@ -116,7 +117,11 @@ def test_operator_cli_imports_only_the_local_manifest(engine: Engine, tmp_path: 
 
 @pytest.mark.anyio
 async def test_catalog_search_filters_and_pages_are_local_and_bounded(
-    adult: AsyncClient, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient,
+    student: AsyncClient,
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_fetch(_source: str) -> None:
         pytest.fail("Local discovery and selection must not fetch an external source")
@@ -154,9 +159,9 @@ async def test_catalog_search_filters_and_pages_are_local_and_bounded(
     assert empty["items"] == [] and empty["total"] == 0
     literal = (await adult.get("/api/v1/reading/sources", params={"q": "%"})).json()
     assert literal["total"] == 0
-    chosen = await adult.post(
+    chosen = await student.post(
         "/api/v1/reading/import",
-        json={"learner_id": (await learner_ids(adult))[0], "source_id": "synthetic-1"},
+        json={"learner_id": await signed_in_id(student), "source_id": "synthetic-1"},
     )
     assert chosen.status_code == 200 and len(chosen.json()["passages"]) == 1
     assert chosen.json()["passages"][0]["passage"]["text"] == record(1)["text"]
@@ -187,7 +192,11 @@ async def test_invalid_library_filters_are_rejected(adult: AsyncClient, query: s
 
 @pytest.mark.anyio
 async def test_local_selection_keeps_ownership_tokens_snapshots_and_corpus_scope(
-    adult: AsyncClient, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient,
+    student: AsyncClient,
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_fetch(_source: str) -> None:
         pytest.fail("A local text must not trigger remote source loading")
@@ -210,17 +219,19 @@ async def test_local_selection_keeps_ownership_tokens_snapshots_and_corpus_scope
                 headers={"X-CSRF-Token": "wrong"},
             )
         ).status_code == 403
-    selected = await adult.post(
-        "/api/v1/reading/import", json={"learner_id": first_id, "source_id": "synthetic-0"}
-    )
+    body = {"learner_id": first_id, "source_id": "synthetic-0"}
+    assert (await student.get("/api/v1/reading/sources")).status_code == 200
+    denied = await adult.post("/api/v1/reading/import", json=body)
+    assert denied.status_code == 403 and "source_token" not in denied.text
+    selected = await student.post("/api/v1/reading/import", json=body)
     assert selected.status_code == 200
     token = selected.json()["passages"][0]["source_token"]
     source = verify_source_token(token, UUID(first_id))
     assert source.text == record(0)["text"] and source.permission == record(0)["permission"]
-    session = await tutor_session(adult)
-    saved = await activity(adult, session, source="published", source_token=token)
+    session = await tutor_session(student)
+    saved = await activity(student, session, source="published", source_token=token)
     import_library(engine, write_corpus(tmp_path, [record(1)]))
-    assert (await adult.get(f"/api/v1/tutor/sessions/{session['id']}")).json()["problems"][0][
+    assert (await student.get(f"/api/v1/tutor/sessions/{session['id']}")).json()["problems"][0][
         "passage"
     ] == saved["passage"]
     assert (await adult.delete(f"/api/v1/admin/learners/{first_id}")).status_code == 200
@@ -230,15 +241,15 @@ async def test_local_selection_keeps_ownership_tokens_snapshots_and_corpus_scope
 
 @pytest.mark.anyio
 async def test_unknown_or_corrupt_local_text_does_not_fall_back_to_network(
-    adult: AsyncClient, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         "math_tutor.api.reading.import_source", lambda _: pytest.fail("Unexpected fetch")
     )
     import_library(engine, write_corpus(tmp_path, [record(0)]))
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
     for source_id in ("missing", "aesop_hare", "aesop_grapes"):
-        response = await adult.post(
+        response = await student.post(
             "/api/v1/reading/import", json={"learner_id": learner_id, "source_id": source_id}
         )
         assert response.status_code == 404
@@ -247,7 +258,7 @@ async def test_unknown_or_corrupt_local_text_does_not_fall_back_to_network(
         assert item
         item.text = "Corrupted synthetic body."
         db.commit()
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/reading/import", json={"learner_id": learner_id, "source_id": "synthetic-0"}
     )
     assert response.status_code == 503 and "Corrupted" not in response.text

@@ -145,7 +145,8 @@ original.
 
 ## 6. Use your iPhone
 
-On the computer, choose **Attach photo → Take photo with phone**. Scan the QR with the iPhone's
+On the computer, use the learner account that owns the activity and choose
+**Attach photo → Take photo with phone**. Scan the QR with the iPhone's
 Camera app, tap the link, and choose **Take or choose a photo**. Preview, crop or
 rotate as needed, then tap **Send to computer**. The phone needs no tutor login.
 If it is already signed in, leave it signed in: the QR link opens the photo page
@@ -185,7 +186,9 @@ second operation. If you reload or close it, rescan the original QR to check its
 receipt, or choose **New QR code** on the computer if it expired. A new link cancels
 the previous link. Signing out, revoking access, deleting data, changing
 processing settings, or finishing or changing the activity invalidates unused
-links. Links give no access to history, grading or administrator actions.
+links. Links issued under an administrator session on an older version no
+longer work. Create a fresh link from the learner's activity. Links give no
+access to history, grading or administrator actions.
 
 The photo selector sends the original to your computer for private image conversion
 before preview; the model receives only the submitted preview/crop. The current

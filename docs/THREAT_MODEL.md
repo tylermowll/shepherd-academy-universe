@@ -11,7 +11,8 @@ This model was reconciled with public source and recorded release evidence on
 October 29, 2026. The controls below describe implemented boundaries and existing
 tests, not a new penetration test or guarantee against arbitrary model output.
 [TASKS](TASKS.md) distinguishes T84's private release from later source and
-package checks. The December 19 workflow review clarified two limits below.
+package checks. The December 19 review covered practice authorization, phone
+links and public asset caching.
 
 | Boundary              | Enforcement and evidence                                                                                                                                                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,12 +37,19 @@ package checks. The December 19 workflow review clarified two limits below.
 | Deletion              | Immediate revocation/cancel, late-result discard, deletion journal with no learner content reapplied on restore                                                                                                                               |
 | Repository            | Private-path/key/token checks, locked dependency audits, no credentials or live learner fixtures                                                                                                                                              |
 
-Learner isolation does not prove authorship. The API also accepts administrators
-acting on managed learners' practice, even though the UI requires learner
-sign-in for Practice. See the [open decision](ACCEPTANCE.md#decisions-raised-by-the-independent-review).
+Administrators can manage credentials and obtain audited exports. Private
+practice requires both a learner session and ownership. Code splitting has
+no authorization role. Public assets can be downloaded directly. API responses
+remain uncached. Session checks after decoding and source retrieval protect
+against concurrent revocation. These controls establish account authority
+only. Shared credentials, resets and delegated links preclude proof of human
+authorship. Existing records retain their original attribution limits
+([D018](DECISIONS.md#d018--learner-authority-for-private-practice-2026-12-19)).
 
-Keep phone QR links private. An unused link discloses the current activity text
-and processing destinations and permits photo preview and one submission.
+Keep phone QR links private. Only a live learner issuer can authorize the
+capability. Earlier administrator-issued links fail closed. An unused link
+discloses the current activity text and processing destinations and permits
+photo preview and one submission.
 The receipt omits the text, interpretation and feedback. The link never grants
 account or history access.
 

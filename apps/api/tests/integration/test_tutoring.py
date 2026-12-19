@@ -12,8 +12,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
-from test_workflows import client, learner_ids, phone_link, photo_bytes, sign_in_learner
+from test_workflows import (
+    client,
+    learner_ids,
+    phone_link,
+    photo_bytes,
+    sign_in_learner,
+    signed_in_id,
+)
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.models import (
@@ -40,15 +48,15 @@ from math_tutor.adapters.providers.contracts import (
 
 
 async def tutor_session(
-    adult: AsyncClient,
+    student: AsyncClient,
     topic: str = "Scientific evidence",
     *,
     initiative: Literal["balanced", "tutor_led", "learner_led"] = "balanced",
 ) -> dict[str, Any]:
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions",
         json={
-            "learner_id": (await learner_ids(adult))[0],
+            "learner_id": await signed_in_id(student),
             "topic": topic,
             "initiative": initiative,
         },
@@ -58,8 +66,8 @@ async def tutor_session(
     return cast(dict[str, Any], response.json())
 
 
-async def activity(adult: AsyncClient, session: dict[str, Any], **body: Any) -> dict[str, Any]:
-    response = await adult.post(
+async def activity(student: AsyncClient, session: dict[str, Any], **body: Any) -> dict[str, Any]:
+    response = await student.post(
         f"/api/v1/tutor/sessions/{session['id']}/activities",
         json=body or {"source": "topic"},
         headers={"Idempotency-Key": str(uuid4())},
@@ -68,8 +76,8 @@ async def activity(adult: AsyncClient, session: dict[str, Any], **body: Any) -> 
     return cast(dict[str, Any], response.json())
 
 
-async def latest(adult: AsyncClient, session: dict[str, Any]) -> dict[str, Any]:
-    response = await adult.get(f"/api/v1/tutor/sessions/{session['id']}")
+async def latest(student: AsyncClient, session: dict[str, Any]) -> dict[str, Any]:
+    response = await student.get(f"/api/v1/tutor/sessions/{session['id']}")
     assert response.status_code == 200, response.text
     return cast(dict[str, Any], response.json()["problems"][-1])
 
@@ -143,16 +151,16 @@ def install_tutor(
     ],
 )
 async def test_any_topic_generates_without_level_or_answer_key(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, topic: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, topic: str
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult, topic)
-    pending = await activity(adult, session)
+    session = await tutor_session(student, topic)
+    pending = await activity(student, session)
     assert pending["activity_state"] == "generating"
     assert pending["operations"][0]["status"] == "queued"
     assert pending["operations"][0]["kind"] == "generation"
     assert worker.run_once(engine)
-    ready = await latest(adult, session)
+    ready = await latest(student, session)
     assert ready["activity_state"] == "ready"
     assert ready["concept_focus"] == "Using evidence to support a claim"
     assert topic in requests[0].ordered_messages[-1].content
@@ -163,7 +171,7 @@ async def test_any_topic_generates_without_level_or_answer_key(
         assert problem is not None and problem.expected_result == {}
         assert db.scalar(select(func.count()).select_from(Evaluation)) == 0
     assert (
-        await adult.post(
+        await student.post(
             f"/api/v1/sessions/{session['id']}/problems",
             json={"skill_id": "fractions.add"},
             headers={"Idempotency-Key": str(uuid4())},
@@ -173,42 +181,42 @@ async def test_any_topic_generates_without_level_or_answer_key(
 
 @pytest.mark.anyio
 async def test_next_activity_saves_difficulty_atomically_and_deduplicates(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     path = f"/api/v1/tutor/sessions/{session['id']}/activities"
     body = {"source": "topic", "difficulty": "introductory"}
     headers = {"Idempotency-Key": str(uuid4())}
-    first = await adult.post(path, json=body, headers=headers)
+    first = await student.post(path, json=body, headers=headers)
     assert first.status_code == 201
-    duplicate = await adult.post(path, json=body, headers=headers)
+    duplicate = await student.post(path, json=body, headers=headers)
     assert duplicate.status_code == 201 and duplicate.json()["id"] == first.json()["id"]
-    blocked = await adult.post(
+    blocked = await student.post(
         path,
         json={"source": "topic", "difficulty": "challenge"},
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert blocked.status_code == 409
-    saved = (await adult.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
+    saved = (await student.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
     assert saved["difficulty"] == "introductory" and len(saved["problems"]) == 1
     assert worker.run_once(engine)
     assert "Difficulty: easier" in requests[-1].system_instruction
-    await activity(adult, session, source="topic", difficulty="challenge")
+    await activity(student, session, source="topic", difficulty="challenge")
     assert worker.run_once(engine)
     assert "Difficulty: harder" in requests[-1].system_instruction
 
 
 @pytest.mark.anyio
 async def test_photo_guidance_revision_context_and_next_activity(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
-    link = await phone_link(adult, problem)
+    problem = await latest(student, session)
+    link = await phone_link(student, problem)
     async with client(engine) as phone:
         phone.headers["X-Photo-Token"] = link["url"].split("#capture=")[1]
         assert (
@@ -220,7 +228,7 @@ async def test_photo_guidance_revision_context_and_next_activity(
         ).status_code == 202
         assert (await phone.get(f"/api/v1/tutor/sessions/{session['id']}")).status_code == 401
     assert worker.run_once(engine)
-    reading = (await latest(adult, session))["operations"][-1]
+    reading = (await latest(student, session))["operations"][-1]
     assert reading["status"] == "queued"  # a persisted reading, no approval
     assert reading["interpretation"].startswith("1. I measured")
     assert reading["reading"]["can_continue"] is True
@@ -230,13 +238,13 @@ async def test_photo_guidance_revision_context_and_next_activity(
     assert read_request.purpose == "read"
     assert read_request.max_output_tokens == 16384
     assert (
-        await adult.post(
+        await student.post(
             f"/api/v1/submissions/{reading['id']}/confirm-interpretation",
             json={"version": 1, "transcription": "altered"},
         )
     ).status_code == 404
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
+    problem = await latest(student, session)
     review = problem["operations"][-1]
     assert review["status"] == "completed" and review["feedback"]["guidance"]
     assert review["verdict"] is None and problem["status"] == "assigned"
@@ -250,10 +258,10 @@ async def test_photo_guidance_revision_context_and_next_activity(
         "text": "The measured growth supports my claim because I compared the change over one week.",
     }
     headers = {"Idempotency-Key": str(uuid4())}
-    first = await adult.post(
+    first = await student.post(
         f"/api/v1/problems/{problem['id']}/submissions", json=revision, headers=headers
     )
-    duplicate = await adult.post(
+    duplicate = await student.post(
         f"/api/v1/problems/{problem['id']}/submissions", json=revision, headers=headers
     )
     assert first.status_code == 202 and duplicate.json()["id"] == first.json()["id"]
@@ -268,7 +276,7 @@ async def test_photo_guidance_revision_context_and_next_activity(
         for message in requests[-1].ordered_messages
         if message.role == "user"
     )
-    await activity(adult, session)
+    await activity(student, session)
     assert worker.run_once(engine)
     assert "measured growth supports" in str(requests[-1].ordered_messages)
     with Session(engine) as db:
@@ -281,31 +289,31 @@ async def test_photo_guidance_revision_context_and_next_activity(
 @pytest.mark.anyio
 @pytest.mark.parametrize("quality", ["uncertain", "unreadable"])
 async def test_unclear_reading_rejects_without_tutoring_or_approval(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     quality: Literal["uncertain", "unreadable"],
 ) -> None:
     requests = install_tutor(monkeypatch, quality=quality)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
-    uploaded = await adult.post(
+    problem = await latest(student, session)
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert uploaded.status_code == 202
     assert worker.run_once(engine)
-    result = (await latest(adult, session))["operations"][-1]
+    result = (await latest(student, session))["operations"][-1]
     assert result["status"] == "failed" and result["reading"]["can_continue"] is False
     assert "overlapping" in result["safe_error"]
     assert not worker.run_once(engine)
     assert all(request.purpose != "review" for request in requests)
-    assert (await adult.post(f"/api/v1/operations/{result['id']}/retry")).status_code == 409
+    assert (await student.post(f"/api/v1/operations/{result['id']}/retry")).status_code == 409
     assert (
-        await adult.post(
+        await student.post(
             f"/api/v1/problems/{problem['id']}/submissions",
             json={"version": problem["version"], "text": "I rewrote the observation clearly."},
             headers={"Idempotency-Key": str(uuid4())},
@@ -316,14 +324,14 @@ async def test_unclear_reading_rejects_without_tutoring_or_approval(
 
 @pytest.mark.anyio
 async def test_photo_provider_failure_exposes_safe_diagnostic_and_retryability(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
-    uploaded = await adult.post(
+    problem = await latest(student, session)
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
@@ -335,7 +343,7 @@ async def test_photo_provider_failure_exposes_safe_diagnostic_and_retryability(
 
     monkeypatch.setattr(worker, "complete", reject)
     assert worker.run_once(engine)
-    result = (await latest(adult, session))["operations"][-1]
+    result = (await latest(student, session))["operations"][-1]
     assert result["status"] == "failed"
     assert result["error_code"] == "invalid_request"
     assert result["retryable"] is False
@@ -343,26 +351,26 @@ async def test_photo_provider_failure_exposes_safe_diagnostic_and_retryability(
         "The photo reader rejected the request. Ask an adult to check the model and "
         "connection settings. Your work is saved."
     )
-    assert (await adult.post(f"/api/v1/operations/{result['id']}/retry")).status_code == 409
+    assert (await student.post(f"/api/v1/operations/{result['id']}/retry")).status_code == 409
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("source", ["reference_text", "reference_photo"])
 async def test_reference_is_only_for_distinct_generation_never_review(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     original = "ORIGINAL HOMEWORK: Explain why the twelve original plants lost mass."
     requests = install_tutor(monkeypatch, reference=original)
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     problem = await activity(
-        adult,
+        student,
         session,
         source=source,
         **({"reference_text": original} if source == "reference_text" else {}),
     )
     if source == "reference_photo":
         assert problem["activity_state"] == "reference_capture"
-        link = await phone_link(adult, problem)
+        link = await phone_link(student, problem)
         async with client(engine) as phone:
             assert (
                 await phone.post(
@@ -375,15 +383,15 @@ async def test_reference_is_only_for_distinct_generation_never_review(
                 )
             ).status_code == 202
         assert worker.run_once(engine)
-        assert (await latest(adult, session))["operations"][-1]["status"] == "queued"
+        assert (await latest(student, session))["operations"][-1]["status"] == "queued"
     assert worker.run_once(engine)
     generation_request = requests[-1]
     assert generation_request.purpose == "generate" and original in str(
         generation_request.ordered_messages
     )
-    problem = await latest(adult, session)
+    problem = await latest(student, session)
     assert original not in problem["problem_text"]
-    result = await adult.post(
+    result = await student.post(
         f"/api/v1/problems/{problem['id']}/submissions",
         json={"version": problem["version"], "text": "I compare the seedlings."},
         headers={"Idempotency-Key": str(uuid4())},
@@ -397,13 +405,13 @@ async def test_reference_is_only_for_distinct_generation_never_review(
 
 @pytest.mark.anyio
 async def test_settings_export_ownership_and_demo_boundaries(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    settings = await adult.post(
+    settings = await student.post(
         f"/api/v1/tutor/sessions/{session['id']}/settings",
         json={"initiative": "learner_led", "difficulty": "introductory"},
     )
@@ -411,21 +419,21 @@ async def test_settings_export_ownership_and_demo_boundaries(
     assert settings.json()["initiative"] == "learner_led"
     assert settings.json()["difficulty"] == "introductory"
     assert (
-        await adult.post(
+        await student.post(
             f"/api/v1/tutor/sessions/{session['id']}/settings",
             json={"initiative": "solve_everything"},
         )
     ).status_code == 422
-    problem = await latest(adult, session)
+    problem = await latest(student, session)
     assert (
-        await adult.post(
+        await student.post(
             f"/api/v1/problems/{problem['id']}/submissions",
             json={"version": problem["version"], "kind": "hint", "help_level": 4},
             headers={"Idempotency-Key": str(uuid4())},
         )
     ).status_code == 403
     assert (
-        await adult.post(
+        await student.post(
             f"/api/v1/problems/{problem['id']}/submissions",
             json={"version": problem["version"], "kind": "hint", "help_level": 2},
             headers={"Idempotency-Key": str(uuid4())},
@@ -444,12 +452,12 @@ async def test_settings_export_ownership_and_demo_boundaries(
                 f"/api/v1/tutor/sessions/{session['id']}/settings", json={"initiative": "balanced"}
             )
         ).status_code == 401
-    assert (await adult.get("/api/v1/sessions")).status_code == 404
+    assert (await student.get("/api/v1/sessions")).status_code == 404
     monkeypatch.setenv("APP_MODE", "demo")
-    features = (await adult.get(f"/api/v1/learners/{session['learner_id']}/features")).json()
+    features = (await student.get(f"/api/v1/learners/{session['learner_id']}/features")).json()
     assert features["tutoring_available"] is False
     assert (
-        await adult.post(
+        await student.post(
             "/api/v1/tutor/sessions",
             json={"learner_id": session["learner_id"], "topic": "History"},
             headers={"Idempotency-Key": str(uuid4())},
@@ -459,11 +467,11 @@ async def test_settings_export_ownership_and_demo_boundaries(
 
 @pytest.mark.anyio
 async def test_canceled_photo_stage_and_expired_worker_do_not_resume(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     work = worker.claim(engine)
     assert work is not None
     prepared = worker.prepare(engine, work)
@@ -482,7 +490,9 @@ async def test_canceled_photo_stage_and_expired_worker_do_not_resume(
         ),
     )
     assert worker.finish(engine, work, result) is False
-    assert (await adult.post(f"/api/v1/operations/{work.submission_id}/cancel")).status_code == 200
+    assert (
+        await student.post(f"/api/v1/operations/{work.submission_id}/cancel")
+    ).status_code == 200
     assert not worker.run_once(engine)
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(TutorTurn)) == 0
@@ -492,11 +502,11 @@ async def test_canceled_photo_stage_and_expired_worker_do_not_resume(
 
 @pytest.mark.anyio
 async def test_legacy_external_api_cannot_put_homework_in_tutor_session(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ENABLE_EXTERNAL_PROBLEMS", "true")
-    session = await tutor_session(adult)
-    response = await adult.post(
+    session = await tutor_session(student)
+    response = await student.post(
         f"/api/v1/sessions/{session['id']}/external-problem",
         headers={"Idempotency-Key": str(uuid4())},
     )
@@ -507,11 +517,11 @@ async def test_legacy_external_api_cannot_put_homework_in_tutor_session(
 
 @pytest.mark.anyio
 async def test_copied_assignment_is_not_accepted_as_generated_practice(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = "Explain the exact sequence of events in this supplied homework assignment."
-    session = await tutor_session(adult)
-    await activity(adult, session, source="reference_text", reference_text=original)
+    session = await tutor_session(student)
+    await activity(student, session, source="reference_text", reference_text=original)
 
     def copy(_provider: ProviderConfig, request: ModelRequest) -> ModelResult:
         return ModelResult(
@@ -525,7 +535,7 @@ async def test_copied_assignment_is_not_accepted_as_generated_practice(
 
     monkeypatch.setattr(worker, "complete", copy)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
+    problem = await latest(student, session)
     assert problem["activity_state"] == "generating"
     assert problem["operations"][-1]["status"] == "failed"
     assert "repeated" in problem["operations"][-1]["safe_error"]
@@ -535,9 +545,9 @@ async def test_copied_assignment_is_not_accepted_as_generated_practice(
 @pytest.mark.anyio
 @pytest.mark.parametrize("column,value", [("mode", "anything"), ("initiative", "solve")])
 async def test_tutoring_session_database_enforces_allowed_modes(
-    adult: AsyncClient, engine: Engine, column: str, value: str
+    student: AsyncClient, engine: Engine, column: str, value: str
 ) -> None:
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     with Session(engine) as db:
         row = db.get(PracticeSession, UUID(session["id"]))
         assert row is not None
@@ -551,7 +561,7 @@ async def test_tutoring_session_database_enforces_allowed_modes(
     "photo_boundary,text_boundary", [("local_network", "cloud"), ("cloud", "local_network")]
 )
 async def test_photo_and_text_processing_boundaries_are_separately_visible(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     photo_boundary: str,
@@ -571,8 +581,8 @@ async def test_photo_and_text_processing_boundaries_are_separately_visible(
         )
 
     monkeypatch.setattr(providers, "authorize_route", route)
-    learner = (await learner_ids(adult))[0]
-    features = (await adult.get(f"/api/v1/learners/{learner}/features")).json()
+    learner = await signed_in_id(student)
+    features = (await student.get(f"/api/v1/learners/{learner}/features")).json()
     assert features["text_processing"] == text_boundary
     assert ("cloud provider" if photo_boundary == "cloud" else "private network") in features[
         "photo_status"
@@ -583,22 +593,26 @@ async def test_photo_and_text_processing_boundaries_are_separately_visible(
 @pytest.mark.anyio
 @pytest.mark.parametrize("source", ["reference_text", "reference_photo"])
 async def test_reference_export_is_typed_complete_and_adult_only(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
+    adult: AsyncClient,
+    student: AsyncClient,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
 ) -> None:
     original = (
         "Synthetic original homework reference retained for the learner's authenticated export."
     )
     install_tutor(monkeypatch, reference=original)
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     problem = await activity(
-        adult,
+        student,
         session,
         source=source,
         **({"reference_text": original} if source == "reference_text" else {}),
     )
     if source == "reference_photo":
         assert (
-            await adult.post(
+            await student.post(
                 f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
                 content=photo_bytes(),
                 headers={"Idempotency-Key": str(uuid4())},
@@ -629,22 +643,22 @@ async def test_reference_export_is_typed_complete_and_adult_only(
 
 @pytest.mark.anyio
 async def test_usable_reading_with_local_uncertainty_continues_with_qualified_evidence(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     note = "The secondary sketch's exact shaded-region count is uncertain; the written equation is legible."
     requests = install_tutor(monkeypatch, ambiguities=[note])
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
-    uploaded = await adult.post(
+    problem = await latest(student, session)
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert uploaded.status_code == 202
     assert worker.run_once(engine)
-    result = (await latest(adult, session))["operations"][-1]
+    result = (await latest(student, session))["operations"][-1]
     assert result["reading"]["can_continue"] is True
     assert result["ambiguities"] == [note]
     assert result["feedback"] is None
@@ -652,7 +666,7 @@ async def test_usable_reading_with_local_uncertainty_continues_with_qualified_ev
     assert note in requests[-1].ordered_messages[-1].content
     assert "not the original image" in requests[-1].ordered_messages[-1].content
     assert requests[-1].private_image_bytes is None
-    assert (await latest(adult, session))["operations"][-1]["feedback"] is not None
+    assert (await latest(student, session))["operations"][-1]["feedback"] is not None
     with Session(engine) as db:
         turn = db.scalar(select(TutorTurn).where(TutorTurn.submission_id == UUID(result["id"])))
         assert turn and turn.feedback
@@ -662,24 +676,26 @@ async def test_usable_reading_with_local_uncertainty_continues_with_qualified_ev
 @pytest.mark.anyio
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_followup_receives_rejected_reading_and_specific_reason_without_regrading(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, cancel: bool
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, cancel: bool
 ) -> None:
     requests = install_tutor(monkeypatch, quality="uncertain")
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
-    uploaded = await adult.post(
+    problem = await latest(student, session)
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert uploaded.status_code == 202 and worker.run_once(engine)
-    rejected = (await latest(adult, session))["operations"][-1]
+    rejected = (await latest(student, session))["operations"][-1]
     if cancel:
-        assert (await adult.post(f"/api/v1/operations/{rejected['id']}/cancel")).status_code == 200
+        assert (
+            await student.post(f"/api/v1/operations/{rejected['id']}/cancel")
+        ).status_code == 200
     assert not worker.run_once(engine)
-    sent = await adult.post(
+    sent = await student.post(
         f"/api/v1/problems/{problem['id']}/submissions",
         json={"version": problem["version"], "text": "Which part of my photo needs clarification?"},
         headers={"Idempotency-Key": str(uuid4())},
@@ -705,31 +721,31 @@ async def test_followup_receives_rejected_reading_and_specific_reason_without_re
 @pytest.mark.anyio
 @pytest.mark.parametrize("source", ["reference_photo", "reading_photo"])
 async def test_rejected_reference_discussion_preserves_uncertainty_through_retry_and_history(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     reference = "UNCERTAIN ORIGINAL: Explain why the twelve plants lost mass."
     requests = install_tutor(monkeypatch, quality="uncertain", reference=reference)
-    session = await tutor_session(adult)
-    problem = await activity(adult, session, source=source)
+    session = await tutor_session(student)
+    problem = await activity(student, session, source=source)
     path = f"/api/v1/problems/{problem['id']}/submissions"
     body = {"version": problem["version"], "kind": "question", "text": "Which line is unclear?"}
     assert (
-        await adult.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
+        await student.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
     ).status_code == 409
-    uploaded = await adult.post(
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert uploaded.status_code == 202 and worker.run_once(engine)
-    report = (await latest(adult, session))["operations"][-1]
+    report = (await latest(student, session))["operations"][-1]
     assert report["reading"]["can_continue"] is False
     headers = {"Idempotency-Key": str(uuid4())}
-    first = await adult.post(path, json=body, headers=headers)
-    duplicate = await adult.post(path, json=body, headers=headers)
+    first = await student.post(path, json=body, headers=headers)
+    duplicate = await student.post(path, json=body, headers=headers)
     assert first.status_code == 202 and duplicate.json()["id"] == first.json()["id"]
     assert (
-        await adult.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
+        await student.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
     ).status_code == 409
 
     def unavailable(*_args: object) -> ModelResult:
@@ -738,28 +754,28 @@ async def test_rejected_reference_discussion_preserves_uncertainty_through_retry
     with monkeypatch.context() as outage:
         outage.setattr(worker, "complete", unavailable)
         assert worker.run_once(engine)
-    failed = (await adult.get(f"/api/v1/operations/{first.json()['id']}")).json()
+    failed = (await student.get(f"/api/v1/operations/{first.json()['id']}")).json()
     assert failed["retryable"] is True
-    assert (await adult.post(f"/api/v1/operations/{failed['id']}/retry")).status_code == 202
+    assert (await student.post(f"/api/v1/operations/{failed['id']}/retry")).status_code == 202
     with Session(engine) as db:
         job = db.scalar(select(Job).where(Job.submission_id == UUID(failed["id"])))
         assert job is not None
         job.available_at = utcnow() - timedelta(seconds=1)
         db.commit()
     assert worker.run_once(engine)
-    duplicate = await adult.post(path, json=body, headers=headers)
+    duplicate = await student.post(path, json=body, headers=headers)
     assert duplicate.status_code == 202 and duplicate.json()["id"] == failed["id"]
     assert duplicate.json()["feedback"]["learning_observation"]["assessment"] == "not_assessed"
-    changed = await adult.post(path, json={**body, "text": "Changed request"}, headers=headers)
+    changed = await student.post(path, json={**body, "text": "Changed request"}, headers=headers)
     assert changed.status_code == 409
     assert (
-        await adult.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
+        await student.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
     ).status_code == 409
 
     # The source report must survive after it falls outside the 12-turn history.
     for index in range(13):
-        current = await latest(adult, session)
-        sent = await adult.post(
+        current = await latest(student, session)
+        sent = await student.post(
             path,
             json={
                 "version": current["version"],
@@ -776,7 +792,7 @@ async def test_rejected_reference_discussion_preserves_uncertainty_through_retry
     assert "overlapping lines" in request.ordered_messages[-1].content
     assert "no assigned practice task" in request.system_instruction
     assert "without solving" in request.system_instruction
-    current = await latest(adult, session)
+    current = await latest(student, session)
     assert current["activity_state"] == "reference_capture" and current["passage"] is None
     assert current["operations"][0]["status"] == "failed"
     assert all(
@@ -793,12 +809,12 @@ async def test_rejected_reference_discussion_preserves_uncertainty_through_retry
 
 @pytest.mark.anyio
 async def test_reference_discussion_rejects_work_and_other_learners(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch, quality="uncertain")
-    session = await tutor_session(adult)
-    problem = await activity(adult, session, source="reference_photo")
-    uploaded = await adult.post(
+    session = await tutor_session(student)
+    problem = await activity(student, session, source="reference_photo")
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
@@ -813,7 +829,7 @@ async def test_reference_discussion_rejects_work_and_other_learners(
         {"work_text": "This is my answer."},
         {"help_level": 1},
     ):
-        rejected = await adult.post(
+        rejected = await student.post(
             path, json={**body, **invalid}, headers={"Idempotency-Key": str(uuid4())}
         )
         assert rejected.status_code == 409
@@ -822,22 +838,22 @@ async def test_reference_discussion_rejects_work_and_other_learners(
         rejected = await other.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
         assert rejected.status_code == 404
         assert (await other.get(f"/api/v1/operations/{uploaded.json()['id']}")).status_code == 404
-    assert (await adult.post(f"/api/v1/sessions/{session['id']}/finish")).status_code == 200
+    assert (await student.post(f"/api/v1/sessions/{session['id']}/finish")).status_code == 200
     assert (
-        await adult.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
+        await student.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
     ).status_code == 409
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("stage", ["interpreting_reference", "reference_discussion"])
 async def test_source_retry_closes_when_clear_retake_advances_to_failed_generation(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, stage: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     install_tutor(monkeypatch, quality="uncertain")
-    session = await tutor_session(adult)
-    problem = await activity(adult, session, source="reference_photo")
+    session = await tutor_session(student)
+    problem = await activity(student, session, source="reference_photo")
     photo_path = f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}"
-    uploaded = await adult.post(
+    uploaded = await student.post(
         photo_path, content=photo_bytes(), headers={"Idempotency-Key": str(uuid4())}
     )
     assert uploaded.status_code == 202
@@ -847,7 +863,7 @@ async def test_source_retry_closes_when_clear_retake_advances_to_failed_generati
 
     if stage == "reference_discussion":
         assert worker.run_once(engine)
-        discussion = await adult.post(
+        discussion = await student.post(
             f"/api/v1/problems/{problem['id']}/submissions",
             json={
                 "version": problem["version"],
@@ -864,38 +880,38 @@ async def test_source_retry_closes_when_clear_retake_advances_to_failed_generati
         outage.setattr(worker, "complete", unavailable)
         assert worker.run_once(engine)
     original_path = f"/api/v1/operations/{original['id']}"
-    assert (await adult.get(original_path)).json()["retryable"] is True
+    assert (await student.get(original_path)).json()["retryable"] is True
     install_tutor(monkeypatch, quality="clear")
-    retake = await adult.post(
+    retake = await student.post(
         photo_path, content=photo_bytes(), headers={"Idempotency-Key": str(uuid4())}
     )
     assert retake.status_code == 202 and worker.run_once(engine)
-    generating = await latest(adult, session)
+    generating = await latest(student, session)
     assert generating["activity_state"] == "generating"
     assert generating["version"] == problem["version"]
     with monkeypatch.context() as outage:
         outage.setattr(worker, "complete", unavailable)
         assert worker.run_once(engine)
-    generation = (await adult.get(f"/api/v1/operations/{retake.json()['id']}")).json()
+    generation = (await student.get(f"/api/v1/operations/{retake.json()['id']}")).json()
     assert generation["status"] == "failed" and generation["retryable"] is True
-    assert (await adult.get(original_path)).json()["retryable"] is False
-    assert (await adult.post(original_path + "/retry")).status_code == 409
+    assert (await student.get(original_path)).json()["retryable"] is False
+    assert (await student.post(original_path + "/retry")).status_code == 409
 
 
 @pytest.mark.anyio
 async def test_reference_discussion_retry_requires_retained_rejected_report(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tutor(monkeypatch, quality="uncertain")
-    session = await tutor_session(adult)
-    problem = await activity(adult, session, source="reference_photo")
-    uploaded = await adult.post(
+    session = await tutor_session(student)
+    problem = await activity(student, session, source="reference_photo")
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
     )
     assert uploaded.status_code == 202 and worker.run_once(engine)
-    sent = await adult.post(
+    sent = await student.post(
         f"/api/v1/problems/{problem['id']}/submissions",
         json={"version": problem["version"], "kind": "question", "text": "Which line is unclear?"},
         headers={"Idempotency-Key": str(uuid4())},
@@ -908,7 +924,7 @@ async def test_reference_discussion_retry_requires_retained_rejected_report(
     monkeypatch.setattr(worker, "complete", unavailable)
     assert worker.run_once(engine)
     path = f"/api/v1/operations/{sent.json()['id']}"
-    assert (await adult.get(path)).json()["retryable"] is True
+    assert (await student.get(path)).json()["retryable"] is True
     with Session(engine) as db:
         report = db.scalar(
             select(Interpretation).where(
@@ -918,20 +934,20 @@ async def test_reference_discussion_retry_requires_retained_rejected_report(
         assert report is not None
         db.delete(report)
         db.commit()
-    assert (await adult.get(path)).json()["retryable"] is False
-    assert (await adult.post(path + "/retry")).status_code == 409
+    assert (await student.get(path)).json()["retryable"] is False
+    assert (await student.post(path + "/retry")).status_code == 409
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("repair", ["typed", "retake"])
 async def test_source_discussion_never_enters_later_practice_review(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, repair: str
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, repair: str
 ) -> None:
     reference = "ORIGINAL SOURCE ASSIGNMENT: Explain why the twelve plants lost mass."
     install_tutor(monkeypatch, quality="uncertain", reference=reference)
-    session = await tutor_session(adult)
-    problem = await activity(adult, session, source="reference_photo")
-    uploaded = await adult.post(
+    session = await tutor_session(student)
+    problem = await activity(student, session, source="reference_photo")
+    uploaded = await student.post(
         f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
         content=photo_bytes(),
         headers={"Idempotency-Key": str(uuid4())},
@@ -942,8 +958,8 @@ async def test_source_discussion_never_enters_later_practice_review(
         raise ProviderError("timeout", True)
 
     for outcome in ("completed", "failed", "canceled"):
-        current = await latest(adult, session)
-        discussion = await adult.post(
+        current = await latest(student, session)
+        discussion = await student.post(
             f"/api/v1/problems/{problem['id']}/submissions",
             json={
                 "version": current["version"],
@@ -955,7 +971,7 @@ async def test_source_discussion_never_enters_later_practice_review(
         assert discussion.status_code == 202
         if outcome == "canceled":
             assert (
-                await adult.post(f"/api/v1/operations/{discussion.json()['id']}/cancel")
+                await student.post(f"/api/v1/operations/{discussion.json()['id']}/cancel")
             ).status_code == 200
         elif outcome == "failed":
             with monkeypatch.context() as outage:
@@ -963,23 +979,23 @@ async def test_source_discussion_never_enters_later_practice_review(
                 assert worker.run_once(engine)
         else:
             assert worker.run_once(engine)
-        assert (await latest(adult, session))["operations"][-1]["status"] == outcome
+        assert (await latest(student, session))["operations"][-1]["status"] == outcome
     requests = install_tutor(monkeypatch, quality="clear", reference=reference)
     if repair == "typed":
-        await activity(adult, session, source="reference_text", reference_text=reference)
+        await activity(student, session, source="reference_text", reference_text=reference)
     else:
-        current = await latest(adult, session)
-        retake = await adult.post(
+        current = await latest(student, session)
+        retake = await student.post(
             f"/api/v1/problems/{problem['id']}/photos?version={current['version']}",
             content=photo_bytes(),
             headers={"Idempotency-Key": str(uuid4())},
         )
         assert retake.status_code == 202 and worker.run_once(engine)
-        assert (await latest(adult, session))["activity_state"] == "generating"
+        assert (await latest(student, session))["activity_state"] == "generating"
     assert worker.run_once(engine)
-    current = await latest(adult, session)
+    current = await latest(student, session)
     assert current["activity_state"] == "ready"
-    work = await adult.post(
+    work = await student.post(
         f"/api/v1/problems/{current['id']}/submissions",
         json={
             "version": current["version"],
@@ -995,27 +1011,27 @@ async def test_source_discussion_never_enters_later_practice_review(
     assert "SOURCE CORRECTION" not in context and reference not in context
     assert all(
         turn["feedback"]["learning_observation"]["assessment"] == "not_assessed"
-        for turn in (await latest(adult, session))["operations"]
+        for turn in (await latest(student, session))["operations"]
         if turn["feedback"] and turn["text"].startswith("SOURCE CORRECTION")
     )
 
 
 @pytest.mark.anyio
 async def test_conversation_spans_activities_and_more_than_four_exchanges_but_not_other_sessions(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    other = await tutor_session(adult, "Separate synthetic session")
+    session = await tutor_session(student)
+    other = await tutor_session(student, "Separate synthetic session")
     for target, count, marker in [
         (other, 1, "OTHER_SESSION_CONTENT"),
         (session, 6, "EARLIER_REASONING"),
     ]:
-        await activity(adult, target)
+        await activity(student, target)
         assert worker.run_once(engine)
-        problem = await latest(adult, target)
+        problem = await latest(student, target)
         for index in range(count):
-            result = await adult.post(
+            result = await student.post(
                 f"/api/v1/problems/{problem['id']}/submissions",
                 json={
                     "version": problem["version"],
@@ -1025,13 +1041,13 @@ async def test_conversation_spans_activities_and_more_than_four_exchanges_but_no
             )
             assert result.status_code == 202, result.text
             assert worker.run_once(engine)
-            checked = await latest(adult, target)
+            checked = await latest(student, target)
             assert checked["operations"][-1]["status"] == "completed", checked["operations"][-1]
             problem = checked
-    await activity(adult, session)
+    await activity(student, session)
     assert worker.run_once(engine)
-    problem = await latest(adult, session)
-    result = await adult.post(
+    problem = await latest(student, session)
+    result = await student.post(
         f"/api/v1/problems/{problem['id']}/submissions",
         json={
             "version": problem["version"],
@@ -1053,11 +1069,11 @@ async def test_conversation_spans_activities_and_more_than_four_exchanges_but_no
 @pytest.mark.anyio
 @pytest.mark.parametrize("source", ["topic", "reference_text", "reference_photo"])
 async def test_session_and_first_activity_start_atomically_and_retry_once(
-    adult: AsyncClient, engine: Engine, source: str
+    student: AsyncClient, engine: Engine, source: str
 ) -> None:
     key = str(uuid4())
     body = {
-        "learner_id": (await learner_ids(adult))[0],
+        "learner_id": await signed_in_id(student),
         "topic": "Synthetic first activity",
         "initial_activity": {
             "source": source,
@@ -1068,7 +1084,7 @@ async def test_session_and_first_activity_start_atomically_and_retry_once(
             ),
         },
     }
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": key}
     )
     assert response.status_code == 201, response.text
@@ -1079,7 +1095,7 @@ async def test_session_and_first_activity_start_atomically_and_retry_once(
     assert problem["activity_state"] == (
         "reference_capture" if source == "reference_photo" else "generating"
     )
-    repeated = await adult.post(
+    repeated = await student.post(
         "/api/v1/tutor/sessions", json=body, headers={"Idempotency-Key": key}
     )
     assert repeated.status_code == 201
@@ -1089,7 +1105,7 @@ async def test_session_and_first_activity_start_atomically_and_retry_once(
         assert db.scalar(select(func.count()).select_from(Job)) == (
             0 if source == "reference_photo" else 1
         )
-    conflict = await adult.post(
+    conflict = await student.post(
         "/api/v1/tutor/sessions",
         json={**body, "topic": "Changed"},
         headers={"Idempotency-Key": key},

@@ -299,7 +299,9 @@ state; that does not establish every browser/device/accessibility state.
   handwriting, sufficient answers, uncertainty and assignment-answer disclosure.
 - Full restored-host startup, sign-in and saved-key recovery.
 
-Existing History pagination/large-conversation and administrator-authorship
-follow-ups remain separate. Synthetic results do not establish WCAG conformance,
+History pagination and long conversations remain separate follow-ups.
+[D018](DECISIONS.md#d018--learner-authority-for-private-practice-2026-12-19)
+subsequently resolved the administrator permission question.
+Synthetic results do not establish WCAG conformance,
 teaching quality or release readiness. [T84](TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
 records the latest private application deployment; live inference acceptance remains open.

@@ -12,8 +12,16 @@ from sqlalchemy.orm import Session
 from test_tutoring import activity, latest
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
-from test_workflows import client, learner_ids, phone_link, photo_bytes, sign_in_learner
+from test_workflows import (
+    client,
+    learner_ids,
+    phone_link,
+    photo_bytes,
+    sign_in_learner,
+    signed_in_id,
+)
 from test_workflows import engine as engine
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.models import Job, PracticeSession, ProblemInstance, TutorTurn
@@ -90,7 +98,7 @@ def capture_tutor(monkeypatch: pytest.MonkeyPatch, *, original: bool = False) ->
     ],
 )
 async def test_intent_persists_and_drives_atomic_activity_and_feedback(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     intent: LearningIntent,
@@ -99,7 +107,7 @@ async def test_intent_persists_and_drives_atomic_activity_and_feedback(
 ) -> None:
     requests = capture_tutor(monkeypatch)
     body = {
-        "learner_id": (await learner_ids(adult))[0],
+        "learner_id": await signed_in_id(student),
         "topic": "Synthetic learning goal about observations",
         "learning_intent": intent,
         "initial_activity": {
@@ -110,13 +118,13 @@ async def test_intent_persists_and_drives_atomic_activity_and_feedback(
         },
     }
     headers = {"Idempotency-Key": str(uuid4())}
-    response = await adult.post("/api/v1/tutor/sessions", json=body, headers=headers)
+    response = await student.post("/api/v1/tutor/sessions", json=body, headers=headers)
     assert response.status_code == 201, response.text
     session = response.json()
     assert session["learning_intent"] == intent and len(session["problems"]) == 1
-    repeated = await adult.post("/api/v1/tutor/sessions", json=body, headers=headers)
+    repeated = await student.post("/api/v1/tutor/sessions", json=body, headers=headers)
     assert repeated.status_code == 201 and repeated.json() == session
-    changed = await adult.post(
+    changed = await student.post(
         "/api/v1/tutor/sessions",
         json={**body, "learning_intent": "other" if intent != "other" else "practice"},
         headers=headers,
@@ -144,8 +152,8 @@ async def test_intent_persists_and_drives_atomic_activity_and_feedback(
         assert "No worked solution or answer." not in generated.system_instruction
     assert "CURRENT_SECTION" in str(generated.ordered_messages)
     assert "FUTURE_SECTION_MARKER" not in str(generated.ordered_messages)
-    current = await latest(adult, session)
-    submitted = await adult.post(
+    current = await latest(student, session)
+    submitted = await student.post(
         f"/api/v1/problems/{current['id']}/submissions",
         json={"version": current["version"], "text": "Help me understand this learning activity."},
         headers={"Idempotency-Key": str(uuid4())},
@@ -159,15 +167,15 @@ async def test_intent_persists_and_drives_atomic_activity_and_feedback(
     assert "FUTURE_SECTION_MARKER" not in str(reviewed.ordered_messages)
     if intent == "homework":
         assert "CURRENT_SECTION" not in str(reviewed.ordered_messages)
-    settings = await adult.post(
+    settings = await student.post(
         f"/api/v1/tutor/sessions/{session['id']}/settings",
         json={"initiative": "learner_led", "difficulty": "introductory"},
     )
     assert settings.status_code == 200 and settings.json()["learning_intent"] == intent
-    await activity(adult, session, source="same_passage", difficulty="challenge")
+    await activity(student, session, source="same_passage", difficulty="challenge")
     assert worker.run_once(engine)
-    detail = (await adult.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
-    summary = (await adult.get("/api/v1/tutor/sessions")).json()[0]
+    detail = (await student.get(f"/api/v1/tutor/sessions/{session['id']}")).json()
+    summary = (await student.get("/api/v1/tutor/sessions")).json()[0]
     assert detail["learning_intent"] == summary["learning_intent"] == intent
     with Session(engine) as db:
         row = db.get(PracticeSession, UUID(session["id"]))
@@ -183,14 +191,14 @@ async def test_intent_persists_and_drives_atomic_activity_and_feedback(
 @pytest.mark.parametrize("intent", ["understand", "review", "write"])
 @pytest.mark.parametrize("source", ["reading_photo", "reading_generated", "published"])
 async def test_study_material_input_does_not_override_the_selected_goal(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     intent: LearningIntent,
     source: str,
 ) -> None:
     requests = capture_tutor(monkeypatch, original=source == "reading_generated")
-    learner_id = (await learner_ids(adult))[0]
+    learner_id = await signed_in_id(student)
     initial: dict[str, Any] = {"source": source, "reading_mode": "guided", "section_size": "short"}
     if source == "published":
         imported = sign_source(
@@ -205,7 +213,7 @@ async def test_study_material_input_does_not_override_the_selected_goal(
             UUID(learner_id),
         )
         initial["source_token"] = imported.source_token
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions",
         json={
             "learner_id": learner_id,
@@ -218,7 +226,7 @@ async def test_study_material_input_does_not_override_the_selected_goal(
     assert response.status_code == 201, response.text
     session = response.json()
     if source == "reading_photo":
-        link = await phone_link(adult, session["problems"][0])
+        link = await phone_link(student, session["problems"][0])
         async with client(engine) as phone:
             uploaded = await phone.post(
                 "/api/v1/phone-upload/photos",
@@ -243,7 +251,7 @@ async def test_study_material_input_does_not_override_the_selected_goal(
     if source != "reading_generated":
         assert "CURRENT_SECTION" in str(request.ordered_messages)
         assert "FUTURE_SECTION_MARKER" not in str(request.ordered_messages)
-    current = await latest(adult, session)
+    current = await latest(student, session)
     assert current["activity_state"] == "ready" and current["passage"]
     assert (
         current["passage"]["origin"]
@@ -255,18 +263,18 @@ async def test_study_material_input_does_not_override_the_selected_goal(
 
 @pytest.mark.anyio
 async def test_omitted_intent_and_retained_sessions_default_without_losing_settings(
-    adult: AsyncClient, engine: Engine
+    student: AsyncClient, engine: Engine
 ) -> None:
-    body = {"learner_id": (await learner_ids(adult))[0], "topic": "Synthetic default"}
+    body = {"learner_id": await signed_in_id(student), "topic": "Synthetic default"}
     headers = {"Idempotency-Key": str(uuid4())}
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions",
         json=body,
         headers=headers,
     )
     assert response.status_code == 201 and response.json()["learning_intent"] == "practice"
     session_id = response.json()["id"]
-    repeated = await adult.post(
+    repeated = await student.post(
         "/api/v1/tutor/sessions", json={**body, "learning_intent": "practice"}, headers=headers
     )
     assert repeated.status_code == 201 and repeated.json()["id"] == session_id
@@ -275,10 +283,10 @@ async def test_omitted_intent_and_retained_sessions_default_without_losing_setti
         assert row
         row.profile_settings = {"difficulty": "standard", "synthetic_setting": "preserve"}
         db.commit()
-    detail = await adult.get(f"/api/v1/tutor/sessions/{session_id}")
+    detail = await student.get(f"/api/v1/tutor/sessions/{session_id}")
     assert detail.json()["learning_intent"] == "practice"
-    assert (await adult.get("/api/v1/tutor/sessions")).json()[0]["learning_intent"] == "practice"
-    settings = await adult.post(
+    assert (await student.get("/api/v1/tutor/sessions")).json()[0]["learning_intent"] == "practice"
+    settings = await student.post(
         f"/api/v1/tutor/sessions/{session_id}/settings",
         json={"initiative": "balanced", "difficulty": "challenge"},
     )
@@ -293,7 +301,7 @@ async def test_omitted_intent_and_retained_sessions_default_without_losing_setti
 
 @pytest.mark.anyio
 async def test_homework_goal_rejects_repeating_assignment_from_study_material(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reference = "Solve 3x + 4 = 19 and explain your steps."
 
@@ -309,10 +317,10 @@ async def test_homework_goal_rejects_repeating_assignment_from_study_material(
         )
 
     monkeypatch.setattr(worker, "complete", repeat)
-    response = await adult.post(
+    response = await student.post(
         "/api/v1/tutor/sessions",
         json={
-            "learner_id": (await learner_ids(adult))[0],
+            "learner_id": await signed_in_id(student),
             "topic": "Help with the underlying concept",
             "learning_intent": "homework",
             "initial_activity": {"source": "reading_text", "reference_text": reference},
@@ -321,7 +329,7 @@ async def test_homework_goal_rejects_repeating_assignment_from_study_material(
     )
     assert response.status_code == 201
     assert worker.run_once(engine)
-    current = await latest(adult, response.json())
+    current = await latest(student, response.json())
     assert current["operations"][-1]["status"] == "failed"
     assert "distinct practice" in current["operations"][-1]["safe_error"]
     assert current["activity_state"] == "generating"
@@ -329,19 +337,19 @@ async def test_homework_goal_rejects_repeating_assignment_from_study_material(
 
 @pytest.mark.anyio
 async def test_learning_intent_keeps_validation_csrf_and_learner_ownership(
-    adult: AsyncClient, engine: Engine
+    adult: AsyncClient, student: AsyncClient, engine: Engine
 ) -> None:
     first_id, second_id = await learner_ids(adult)
     body = {"learner_id": first_id, "topic": "Synthetic goal", "learning_intent": "write"}
     assert (
-        await adult.post(
+        await student.post(
             "/api/v1/tutor/sessions",
             json={**body, "learning_intent": "solve"},
             headers={"Idempotency-Key": str(uuid4())},
         )
     ).status_code == 422
     assert (
-        await adult.post(
+        await student.post(
             "/api/v1/tutor/sessions",
             json=body,
             headers={"Idempotency-Key": str(uuid4()), "X-CSRF-Token": "wrong"},

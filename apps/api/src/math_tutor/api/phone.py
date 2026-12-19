@@ -15,10 +15,10 @@ from sqlalchemy.orm import Session
 from math_tutor import settings
 from math_tutor.adapters.db.models import DeviceSession, PhoneUpload, ProblemInstance, Submission
 from math_tutor.adapters.db.types import utcnow
-from math_tutor.adapters.images import NORMALIZED_IMAGE_MIME_TYPE, delete_image
-from math_tutor.api.access import Database, Principal
+from math_tutor.adapters.images import NORMALIZED_IMAGE_MIME_TYPE
+from math_tutor.api.access import Database, LearnerSession
 from math_tutor.api.auth import client_key
-from math_tutor.api.photos import enqueue_photo, receive_image
+from math_tutor.api.photos import enqueue_photo, photo_write, receive_image
 from math_tutor.api.practice import (
     VersionInput,
     assert_available,
@@ -26,7 +26,7 @@ from math_tutor.api.practice import (
     owned_session,
     request_key,
 )
-from math_tutor.auth import hash_opaque_token, register_login_attempt
+from math_tutor.auth import hash_opaque_token, register_login_attempt, session_is_active
 from math_tutor.providers import authorize_route, effective_configuration
 
 router = APIRouter(prefix="/api/v1", tags=["phone camera"])
@@ -71,8 +71,8 @@ def validate_grant(db: Session, grant: PhoneUpload) -> ProblemInstance:
         grant.expires_at <= now
         or grant.revoked_at is not None
         or issuer is None
-        or issuer.revoked_at is not None
-        or issuer.expires_at <= now
+        or issuer.role != "learner"
+        or not session_is_active(db, issuer)
     ):
         raise HTTPException(410, "This photo link ended. Create a new link on your computer.")
     problem = owned_problem(db, issuer, grant.problem_id)
@@ -114,7 +114,7 @@ def create_link(
     body: VersionInput,
     request: Request,
     db: Database,
-    actor: Principal,
+    actor: LearnerSession,
 ) -> PhoneUploadLink:
     private_mode()
     problem = owned_problem(db, actor, problem_id)
@@ -166,10 +166,10 @@ def create_link(
 
 
 @router.delete("/phone-uploads/{identifier}", response_model=PhoneReceipt)
-def revoke_link(identifier: UUID, db: Database, actor: Principal) -> PhoneReceipt:
+def revoke_link(identifier: UUID, db: Database, actor: LearnerSession) -> PhoneReceipt:
     grant = db.get(PhoneUpload, identifier)
     if grant is None:
-        return PhoneReceipt(received=False)
+        raise HTTPException(404, "Not found.")
     owned_problem(db, actor, grant.problem_id)
     grant.revoked_at = utcnow()
     return PhoneReceipt(received=False)
@@ -246,46 +246,38 @@ async def upload(request: Request, db: Database) -> PhoneReceipt:
     key = request_key(request)
     db.commit()
     image, checksum = await receive_image(request)
-    db.connection(execution_options={"sqlite_begin_immediate": True})
-    db.expire_all()
-    grant = presented_grant(request, db, rate_limit=False)
-    if grant.submission_id is not None:
-        old = db.get(Submission, grant.submission_id)
-        if (
-            old is None
-            or old.payload_hash != checksum
-            or old.request_key != f"phone:{grant.id}:{key}"
-        ):
-            raise HTTPException(
-                409, "This link already received a different photo. Return to your computer."
-            )
-        # Release the explicit immediate transaction before the async request
-        # returns and dependency teardown is scheduled. A concurrent retry must
-        # never wait on a successful duplicate receipt.
-        db.commit()
-        return PhoneReceipt()
-    problem = db.get(ProblemInstance, grant.problem_id)
-    issuer = db.get(DeviceSession, grant.issuer_id)
-    assert problem is not None and issuer is not None
-    session = owned_session(db, issuer, problem.session_id)
-    # Keep the final idempotency identity within the submission column's bound.
-    if len(key) > 80:
-        raise HTTPException(400, "Photo request key must be at most 80 characters.")
-    row = enqueue_photo(
-        db,
-        problem,
-        session.learner_id,
-        grant.version,
-        "answer",
-        f"phone:{grant.id}:{key}",
-        checksum,
-        image,
-    )
-    try:
+    async with photo_write(db) as rollback:
+        db.expire_all()
+        grant = presented_grant(request, db, rate_limit=False)
+        if grant.submission_id is not None:
+            old = db.get(Submission, grant.submission_id)
+            if (
+                old is None
+                or old.payload_hash != checksum
+                or old.request_key != f"phone:{grant.id}:{key}"
+            ):
+                raise HTTPException(
+                    409,
+                    "This link already received a different photo. Return to your computer.",
+                )
+            return PhoneReceipt()
+        problem = db.get(ProblemInstance, grant.problem_id)
+        issuer = db.get(DeviceSession, grant.issuer_id)
+        assert problem is not None and issuer is not None
+        session = owned_session(db, issuer, problem.session_id)
+        # Keep the final idempotency identity within the submission column's bound.
+        if len(key) > 80:
+            raise HTTPException(400, "Photo request key must be at most 80 characters.")
+        row = enqueue_photo(
+            db,
+            problem,
+            session.learner_id,
+            grant.version,
+            "answer",
+            f"phone:{grant.id}:{key}",
+            checksum,
+            image,
+            rollback,
+        )
         grant.submission_id = row.id
-        db.commit()
-    except Exception:
-        if row.image_key:
-            delete_image(row.image_key)
-        raise
     return PhoneReceipt()

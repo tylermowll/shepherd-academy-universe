@@ -1,8 +1,15 @@
-import katex from "katex";
-import "katex/dist/katex.min.css";
+import { lazy, memo, Suspense } from "react";
+
+function FormulaSource({ source }: { source: string }) {
+  return <span>{source}</span>;
+}
+
+const InlineMath = lazy(() =>
+  import("./InlineMath").catch(() => ({ default: FormulaSource })),
+);
 
 /** Restricted formatting only: text, bold, code and bounded inline math. */
-export function SafeText({
+export const SafeText = memo(function SafeText({
   text,
   maxCharacters = 6000,
 }: {
@@ -16,28 +23,18 @@ export function SafeText({
         .join("")
         .split(/(\*\*[^*\n]{1,500}\*\*|`[^`\n]{1,500}`|\$[^$\n]{1,1000}\$)/g)
         .map((part, i) => {
-          if (part.startsWith("**") && part.endsWith("**"))
+          // Only captured delimiters satisfy the length and single-line rules.
+          if (i % 2 === 0) return <span key={i}>{part}</span>;
+          if (part.startsWith("**"))
             return <strong key={i}>{part.slice(2, -2)}</strong>;
-          if (part.startsWith("`") && part.endsWith("`"))
+          if (part.startsWith("`"))
             return <code key={i}>{part.slice(1, -1)}</code>;
-          if (part.startsWith("$") && part.endsWith("$"))
-            return (
-              <span
-                key={i}
-                dangerouslySetInnerHTML={{
-                  __html: katex.renderToString(part.slice(1, -1), {
-                    trust: false,
-                    throwOnError: false,
-                    maxExpand: 100,
-                    maxSize: 10,
-                    output: "htmlAndMathml",
-                    strict: "error",
-                  }),
-                }}
-              />
-            );
-          return <span key={i}>{part}</span>;
+          return (
+            <Suspense key={i} fallback={<FormulaSource source={part} />}>
+              <InlineMath source={part} />
+            </Suspense>
+          );
         })}
     </div>
   );
-}
+});

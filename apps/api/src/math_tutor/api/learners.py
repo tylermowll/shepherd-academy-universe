@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from math_tutor import auth
 from math_tutor.account_names import account_key, display_name
 from math_tutor.adapters.db.models import Administrator, DeviceSession, Job, Learner, Submission
-from math_tutor.api.access import Adult, Database, owned_learner
+from math_tutor.api.access import Adult, Database, managed_learner
 
 router = APIRouter(prefix="/api/v1", tags=["learners"])
 
@@ -105,7 +105,7 @@ def create_learner(body: LearnerInput, db: Database, actor: Adult) -> Learner:
 def update_account(
     learner_id: UUID, body: LearnerAccountUpdate, db: Database, actor: Adult
 ) -> Learner:
-    row = owned_learner(db, actor, learner_id)
+    row = managed_learner(db, actor, learner_id)
     name = available_name(db, body.alias, learner_id)
     if body.eligibility is not None and body.eligibility != row.eligibility:
         row.eligibility = body.eligibility
@@ -144,7 +144,7 @@ def update_account(
 
 @router.get("/admin/learners/{learner_id}/devices", response_model=list[LearnerDevicePublic])
 def learner_devices(learner_id: UUID, db: Database, actor: Adult) -> list[DeviceSession]:
-    owned_learner(db, actor, learner_id)
+    managed_learner(db, actor, learner_id)
     return list(
         db.scalars(
             select(DeviceSession)
@@ -161,7 +161,7 @@ def learner_devices(learner_id: UUID, db: Database, actor: Adult) -> list[Device
 
 @router.delete("/admin/learners/{learner_id}/devices/{device_id}", response_model=Acknowledged)
 def revoke_device(learner_id: UUID, device_id: UUID, db: Database, actor: Adult) -> Acknowledged:
-    owned_learner(db, actor, learner_id)
+    managed_learner(db, actor, learner_id)
     row = db.get(DeviceSession, device_id)
     if row is None or row.learner_id != learner_id:
         raise HTTPException(404, "Signed-in browser not found.")
@@ -171,7 +171,7 @@ def revoke_device(learner_id: UUID, device_id: UUID, db: Database, actor: Adult)
 
 @router.post("/admin/learners/{learner_id}/revoke", response_model=Acknowledged)
 def revoke_devices(learner_id: UUID, db: Database, actor: Adult) -> Acknowledged:
-    owned_learner(db, actor, learner_id)
+    managed_learner(db, actor, learner_id)
     db.execute(
         update(DeviceSession)
         .where(DeviceSession.learner_id == learner_id)

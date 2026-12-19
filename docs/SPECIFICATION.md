@@ -129,6 +129,20 @@ become trusted server evidence.
 
 The PWA service worker must cache **only versioned public application assets**. Never cache authenticated API responses, photos, conversations, or provider credentials. Installation is not a claim of offline tutoring. When disconnected, show the actual capabilities available; never simulate an AI answer or silently lose a submission.
 
+Budget the installed public shell at 320,000 uncompressed bytes including the
+hashed HTML copy, entry JavaScript, static imports and their styles (D019).
+Load Management and Learning separately after authentication. Fetch the local
+QR renderer when showing a code and KaTeX, its styles and needed fonts when
+rendering math. These resources stay out of the install list. Only hashed
+public files under `/assets/` may use immutable HTTP caching. Revalidate the
+entry document and service worker and keep all API responses `no-store`.
+
+On a missing module keep navigation, sign-out and unaffected controls usable.
+Show an actionable workspace error, the original escaped formula or the photo
+link with cancellation as appropriate. Never reload automatically. Preserve
+setup, pending-request and draft guards, including while a learner workspace
+with an interrupted request loads.
+
 ### On-device research boundary
 
 WebLLM provides browser inference using WebGPU; Transformers.js provides browser model execution with supported converted models. Neither establishes that an arbitrary Qwen checkpoint, its vision component, and the required context will run acceptably on a particular phone. [^S12][^S13]
@@ -785,14 +799,14 @@ Use schema-validated JSON for bounded teaching/passage metadata, with relational
 ownership and integrity constraints. Optional exact-exercise records preserve
 verified answer/format results separately from AI guidance.
 
-A single private deployment is the supported isolation unit. Every learner route
-must enforce the authenticated learner's ownership through backend queries, not
-merely possession of a UUID. Administrator-only exports cover managed learners;
-administrators use synthetic model probes rather than learner Practice.
-The [administrator authorship gap](ACCEPTANCE.md#decisions-raised-by-the-independent-review)
-remains open. The UI separates roles, but the API currently accepts an
-administrator acting on a managed learner's practice. Account ownership alone
-cannot establish who submitted saved work.
+A single private deployment is the supported isolation unit. Require a live
+learner session and enforce ownership in the backend for private Practice and
+History, including reads (D013, D018). Scope lists to that learner. Compare
+each requested learner ID and each stored resource's owner with the signed-in
+learner. Administration grants account and policy management, audited export,
+deletion and synthetic probes. It grants no authority to act as the learner.
+Preserve existing work without attributing historical entries to a human.
+Account-level authorization cannot establish who used a password or phone link.
 
 Essential invariants:
 
@@ -829,7 +843,10 @@ schemas. Application route families below use `/api/v1`; health probes do not:
 | `/auth/setup` and `/auth/setup/session`               | One-use owner-link exchange and scoped first-account creation; never public setup-token issuance or account reset          |
 | `/admin/learners`                                     | Administrator-managed credentials, browser revocation, authenticated export and deletion                                   |
 | `/tutor/sessions`                                     | Learner-owned topic/initiative/difficulty sessions, atomic initial activity and subsequent generation/settings/history     |
-| `/reading/sources`, `/reading/import`                 | Authenticated local library search/filter/pagination and learner-owned signed previews; NASA retrieval explicitly separate |
+| `/reading/sources`, `/reading/import`                 | Either signed-in role may browse the public catalog. Only the owning learner may import local or remote text.              |
+| `/learners/{id}/features`, `/sessions/{id}/finish`    | Owning learner only, including reading availability and closing a session                                                  |
+| `/images/preview`, `/submissions/{id}/image`          | Learner-only preview and access to an owned, unexpired image                                                               |
+| `/problems/{id}/phone-uploads`, `/phone-uploads/{id}` | Owning learner only for link creation, replacement and revocation                                                          |
 | `/problems/{id}/submissions`, `/problems/{id}/photos` | Owned versioned work/questions and bounded raw photo submission; persist before returning durable operation state          |
 | `/tutor/request-receipts/{key}`                       | Owned acceptance lookup and explicit resolution of interrupted commands without work replay                                |
 | `/operations/{id}`                                    | Owned polling, bounded retry and cancellation; discard late results                                                        |
@@ -853,18 +870,26 @@ at most 100 slug characters. A local ID returns one signed passage preview;
 Work-creating commands require `Idempotency-Key`. Versioned mutations reject
 stale assignments with `409` and a safe explanation. Serialize conflicting
 active operations for one activity rather than interleaving their results.
-Learner Practice and History require a learner sign-in (D013).
+For private learner endpoints reject a missing, expired, revoked or disabled
+session with `401` and an administrator session with `403` before object lookup.
+Return `404` for another learner's resource or a missing one. Check CSRF on
+mutations. Reject unauthorized work before source retrieval, image decoding,
+request resolution or job creation. After external retrieval or image decoding,
+recheck session validity and ownership before disclosing or saving results.
+Serialize photo acceptance and retries after decoding under a short SQLite
+write transaction. Release it before returning, including for duplicate receipts.
 
 ### Phone camera companion
 
-An authenticated owner may delegate one photo submission for the current problem
+The signed-in learner who owns the activity may delegate one photo submission
 to a phone without account sign-in. An unused two-hour link shows the current
 activity text and processing disclosure and permits bounded preview and one
 photo submission. After upload it shows a content-free receipt. It never grants
 session browsing or confirmation. Store only the secret's hash and bind it to
 the issuing device session, problem and assignment version. The QR carries the
 secret in a fragment. Requests present it in a header. Generate QR images
-locally. Revalidate the issuing session, learner, problem, session state and
+locally. Reject grants issued under an administrator session, including older
+links, with `410`. Revalidate the issuing session, learner, problem, session state and
 provider policy before accepting bytes and again after decoding. A replacement
 link invalidates the previous link. Identical retries acknowledge one
 submission; reuse with different bytes is rejected. Expired links are swept. In
@@ -967,6 +992,9 @@ Never pass learner/model text to `eval`, `exec`, Python `compile`, a shell, unre
 ### Rendered responses
 
 Render restricted Markdown, not raw HTML. Disable raw HTML, external images, and unsafe URL schemes. Keep KaTeX `trust: false`, enforce expansion/size/input limits, and use its accessible HTML+MathML output. The relevant options are documented by KaTeX. [^S25]
+
+Only matched single-line inline formulas with 1–1,000 UTF-16 code units
+between dollar signs enter KaTeX. Leave unmatched and oversized spans as text.
 
 Treat instructions in images, learner text, and model responses as untrusted content. The tutor has no filesystem, shell, browser, database tool, MCP integration, or ability to invoke a provider URL named in submitted text. Output text cannot grant permissions. Prompt-injection resilience comes primarily from these boundaries, not a sentence claiming injections are impossible.
 
@@ -1094,7 +1122,10 @@ formats. Verify connection settings, lock contention, rollback, and persistence
 after reopening. Use independent connections/processes for competing claims and
 stale leases even though deployment configures one worker. Fake provider HTTP
 responses are acceptable for transport tests, but mocked SQL or in-memory-only
-databases do not satisfy transaction/concurrency checks.
+databases do not satisfy transaction/concurrency checks. Exercise private
+routes with real administrator and owner sessions, a second learner and an
+anonymous client. Verify rejected requests preserve work and grants, including
+when a session is revoked during slow processing.
 
 Library checks cover additive migration/rollback, packaged corpus checksums,
 literal source preservation, atomic/idempotent import and immutable IDs,
@@ -1104,7 +1135,8 @@ between shared public texts and learner snapshots. Optional subject levels need
 validation, persistence, canonical request identity and actual prompt-use checks.
 
 **UI/end-to-end tests:** learner/admin separation, work/discussion/photos, reading
-before feedback, guided navigation, request recovery, updates and deletion. Run
+before feedback, guided navigation, request recovery, updates and deletion.
+Check cold-entry downloads, offline shell contents and missing-module recovery. Run
 the existing Playwright harness locally for release validation; section 16 defines
 the separately enabled hosted CI checks. Record separate manual checks on actual
 phone Safari/Chrome. Desktop browser emulation is not proof of real-device

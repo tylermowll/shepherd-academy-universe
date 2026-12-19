@@ -110,6 +110,10 @@ def create_app(engine: Engine | None = None) -> FastAPI:
             )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/assets/") and response.status_code == 200:
+            # Only content-addressed Vite assets and the hashed public shell
+            # are mounted here. The entry document and worker must revalidate.
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"

@@ -14,6 +14,7 @@ from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
 from test_workflows import engine as engine
 from test_workflows import learner_ids
+from test_workflows import student as student
 
 from math_tutor import worker
 from math_tutor.adapters.db.models import PracticeSession, ProblemInstance, Submission, TutorTurn
@@ -72,7 +73,7 @@ from math_tutor.tutoring import GUIDANCE_PROMPT_VERSION, learning_memory
     ],
 )
 async def test_revision_sufficiency_and_explanation_keep_evidence_without_changing_grades(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     topic: str,
@@ -139,14 +140,14 @@ async def test_revision_sufficiency_and_explanation_keep_evidence_without_changi
         if topic.startswith("History")
         else "balanced"
     )
-    session = await tutor_session(adult, topic, initiative=initiative)
-    await activity(adult, session)
+    session = await tutor_session(student, topic, initiative=initiative)
+    await activity(student, session)
     assert worker.run_once(engine)
-    initial = await latest(adult, session)
+    initial = await latest(student, session)
     assert initial["learning_goal"] == goal and initial["success_criteria"] == [criterion]
     for text in (work, revision, explanation):
-        current = await latest(adult, session)
-        response = await adult.post(
+        current = await latest(student, session)
+        response = await student.post(
             f"/api/v1/problems/{current['id']}/submissions",
             json={
                 "version": current["version"],
@@ -157,7 +158,7 @@ async def test_revision_sufficiency_and_explanation_keep_evidence_without_changi
         )
         assert response.status_code == 202, response.text
         assert worker.run_once(engine)
-        result = await latest(adult, session)
+        result = await latest(student, session)
         assert result["status"] == "assigned" and result["operations"][-1]["verdict"] is None
         assert "evidence_link" not in result["operations"][-1]["feedback"]
     revised = result["operations"][-2]
@@ -187,7 +188,7 @@ async def test_revision_sufficiency_and_explanation_keep_evidence_without_changi
         memory = learning_memory(db, practice, problem)
         assert revision in memory and "Initial connection is missing" not in memory
         assert json.loads(memory)[0]["observation"]["assessment"] == "sufficient"
-    await activity(adult, session)
+    await activity(student, session)
     assert worker.run_once(engine)
     assert revision in "\n".join(message.content for message in requests[-1].ordered_messages)
     assert "avoid repeating questions" in requests[-1].system_instruction
@@ -197,7 +198,7 @@ async def test_revision_sufficiency_and_explanation_keep_evidence_without_changi
 @pytest.mark.parametrize("size", ["short", "standard", "long"])
 @pytest.mark.parametrize("over_limit", [False, True])
 async def test_original_guided_passage_and_question_must_fit_the_visible_section(
-    adult: AsyncClient,
+    student: AsyncClient,
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
     size: SectionSize,
@@ -221,12 +222,12 @@ async def test_original_guided_passage_and_question_must_fit_the_visible_section
         )
 
     monkeypatch.setattr(worker, "complete", respond)
-    session = await tutor_session(adult)
+    session = await tutor_session(student)
     await activity(
-        adult, session, source="reading_generated", reading_mode="guided", section_size=size
+        student, session, source="reading_generated", reading_mode="guided", section_size=size
     )
     assert worker.run_once(engine)
-    result = await latest(adult, session)
+    result = await latest(student, session)
     assert (
         requests[0].response_schema["$defs"]["OriginalPassage"]["properties"]["text"]["maxLength"]
         == limit
@@ -242,17 +243,17 @@ async def test_original_guided_passage_and_question_must_fit_the_visible_section
 
 @pytest.mark.anyio
 async def test_memory_survives_discussion_window_and_rejects_wrong_owner_or_forged_links(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    adult: AsyncClient, student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from test_tutoring import install_tutor
 
     from math_tutor.tutoring import discussion
 
     install_tutor(monkeypatch)
-    session = await tutor_session(adult)
-    await activity(adult, session)
+    session = await tutor_session(student)
+    await activity(student, session)
     assert worker.run_once(engine)
-    ready = await latest(adult, session)
+    ready = await latest(student, session)
     with Session(engine) as db:
         practice = db.get(PracticeSession, UUID(session["id"]))
         problem = db.get(ProblemInstance, UUID(ready["id"]))
@@ -350,7 +351,7 @@ async def test_memory_survives_discussion_window_and_rejects_wrong_owner_or_forg
 
 @pytest.mark.anyio
 async def test_reassurance_preserves_real_evidence_and_new_whole_source_does_not_inherit_old_facts(
-    adult: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from math_tutor.reading import source_identity
 
@@ -381,9 +382,9 @@ async def test_reassurance_preserves_real_evidence_and_new_whole_source_does_not
         return ModelResult(model_id=request.model_id, validated_payload=payload)
 
     monkeypatch.setattr(worker, "complete", respond)
-    session = await tutor_session(adult, "Reading decisions")
+    session = await tutor_session(student, "Reading decisions")
     await activity(
-        adult,
+        student,
         session,
         source="reading_text",
         reading_mode="whole",
@@ -391,20 +392,20 @@ async def test_reassurance_preserves_real_evidence_and_new_whole_source_does_not
         passage_title="Nia",
     )
     assert worker.run_once(engine)
-    initial = await latest(adult, session)
+    initial = await latest(student, session)
     for kind, text in [
         ("answer", "She sold her boat."),
         ("question", "Was that enough, or do I need to draw a diagram too?"),
     ]:
-        current = await latest(adult, session)
-        response = await adult.post(
+        current = await latest(student, session)
+        response = await student.post(
             f"/api/v1/problems/{current['id']}/submissions",
             json={"version": current["version"], "kind": kind, "text": text},
             headers={"Idempotency-Key": str(uuid4())},
         )
         assert response.status_code == 202
         assert worker.run_once(engine)
-    finished = await latest(adult, session)
+    finished = await latest(student, session)
     answer, reassurance = finished["operations"][-2:]
     assert reassurance["feedback"]["learning_observation"]["assessment"] == "not_assessed"
     assert reassurance["verdict"] is None and "evidence_link" not in reassurance["feedback"]
@@ -423,7 +424,7 @@ async def test_reassurance_preserves_real_evidence_and_new_whole_source_does_not
         assert len(memory) == 1 and memory[0]["evidence_link"]["submission_id"] == answer["id"]
         assert saved.feedback["provider_learning_observation"]["assessment"] == "sufficient"
     await activity(
-        adult,
+        student,
         session,
         source="reading_text",
         reading_mode="whole",

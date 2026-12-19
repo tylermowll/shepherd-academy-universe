@@ -3,10 +3,13 @@
 import asyncio
 import hashlib
 import os
+from collections.abc import AsyncIterator
+from contextlib import ExitStack, asynccontextmanager
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -19,7 +22,7 @@ from math_tutor.adapters.images import (
     read_image,
     store_image,
 )
-from math_tutor.api.access import Database, Principal, principal
+from math_tutor.api.access import Database, LearnerSession, revalidate_learner
 from math_tutor.api.practice import (
     OperationPublic,
     assert_available,
@@ -35,6 +38,20 @@ from math_tutor.retention import photo_expired
 
 router = APIRouter(prefix="/api/v1", tags=["photos"])
 _decode_slots = asyncio.Semaphore(2)
+
+
+@asynccontextmanager
+async def photo_write(db: Session) -> AsyncIterator[ExitStack]:
+    # A competing request may need this event loop to finish and release
+    # SQLite's writer lock. Keep the bounded wait off the loop.
+    # Commit or roll back before returning to async dependency teardown.
+    with ExitStack() as rollback:
+        with db.begin():
+            await run_in_threadpool(
+                db.connection, execution_options={"sqlite_begin_immediate": True}
+            )
+            yield rollback
+        rollback.pop_all()  # Keep the new file only after a successful commit.
 
 
 async def receive_image(request: Request) -> tuple[bytes, str]:
@@ -62,8 +79,9 @@ def enqueue_photo(
     key: str,
     payload: str,
     image: bytes,
+    rollback: ExitStack,
 ) -> Submission:
-    """Persist one photo/job; caller commits and cleans up on commit failure."""
+    """Persist one photo and job in the caller's photo_write transaction."""
     from math_tutor.providers import authorize_route, effective_configuration
 
     assert_available(db, problem, version)
@@ -75,32 +93,29 @@ def enqueue_photo(
     config = effective_configuration(db)
     authorize_route(db, config, "vision", learner_id)
     image_key = store_image(image)
-    try:
-        row = Submission(
-            learner_id=learner_id,
-            problem_id=problem.id,
-            request_key=key,
-            payload_hash=payload,
-            kind=kind,
-            text="",
-            image_key=image_key,
-            assignment_version=version,
+    rollback.callback(delete_image, image_key)
+    row = Submission(
+        learner_id=learner_id,
+        problem_id=problem.id,
+        request_key=key,
+        payload_hash=payload,
+        kind=kind,
+        text="",
+        image_key=image_key,
+        assignment_version=version,
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        Job(
+            submission_id=row.id,
+            stage="interpreting_reference"
+            if problem.parameters.get("activity_state") == "reference_capture"
+            else "interpreting",
+            policy_digest=config.fingerprint(),
         )
-        db.add(row)
-        db.flush()
-        db.add(
-            Job(
-                submission_id=row.id,
-                stage="interpreting_reference"
-                if problem.parameters.get("activity_state") == "reference_capture"
-                else "interpreting",
-                policy_digest=config.fingerprint(),
-            )
-        )
-        db.flush()
-    except Exception:
-        delete_image(image_key)
-        raise
+    )
+    db.flush()
     return row
 
 
@@ -109,7 +124,7 @@ async def upload_photo(
     problem_id: UUID,
     request: Request,
     db: Database,
-    actor: Principal,
+    actor: LearnerSession,
     version: int,
     kind: Literal["answer", "question"] = "answer",
 ) -> OperationPublic:
@@ -136,30 +151,25 @@ async def upload_photo(
             "sha256": checksum,
         }
     )
-    db.connection(execution_options={"sqlite_begin_immediate": True})
-    db.expire_all()
-    actor = principal(request, db)
-    problem = owned_problem(db, actor, problem_id)
-    require_uncancelled(db, learner_id, key)
-    old = db.scalar(
-        select(Submission).where(Submission.learner_id == learner_id, Submission.request_key == key)
-    )
-    if old:
-        if old.payload_hash != payload:
-            raise HTTPException(409, "Request key already used with different input.")
-        return operation_public(db, old)
-    row = enqueue_photo(db, problem, learner_id, version, kind, key, payload, image)
-    try:
-        db.commit()
-    except Exception:
-        if row.image_key:
-            delete_image(row.image_key)
-        raise
+    async with photo_write(db) as rollback:
+        actor = revalidate_learner(request, db)
+        problem = owned_problem(db, actor, problem_id)
+        require_uncancelled(db, learner_id, key)
+        old = db.scalar(
+            select(Submission).where(
+                Submission.learner_id == learner_id, Submission.request_key == key
+            )
+        )
+        if old:
+            if old.payload_hash != payload:
+                raise HTTPException(409, "Request key already used with different input.")
+            return operation_public(db, old)
+        row = enqueue_photo(db, problem, learner_id, version, kind, key, payload, image, rollback)
     return operation_public(db, row)
 
 
 @router.get("/submissions/{submission_id}/image")
-def photo(submission_id: UUID, db: Database, actor: Principal) -> Response:
+def photo(submission_id: UUID, db: Database, actor: LearnerSession) -> Response:
     row = owned_operation(db, actor, submission_id)
     if row.image_key is None or row.status == "completed" or photo_expired(row):
         raise HTTPException(404, "Photo expired or unavailable.")
@@ -175,11 +185,12 @@ def photo(submission_id: UUID, db: Database, actor: Principal) -> Response:
 
 
 @router.post("/images/preview")
-async def preview_image(request: Request, db: Database, actor: Principal) -> Response:
+async def preview_image(request: Request, db: Database, actor: LearnerSession) -> Response:
     if os.getenv("APP_MODE", "private") == "demo":
         raise HTTPException(403, "Demo does not accept personal photographs.")
     db.commit()
     normalized, _ = await receive_image(request)
+    revalidate_learner(request, db)
     return Response(
         normalized, media_type=NORMALIZED_IMAGE_MIME_TYPE, headers={"Cache-Control": "no-store"}
     )
