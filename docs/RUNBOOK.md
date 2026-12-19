@@ -10,32 +10,39 @@ device and recovery checks.
 
 ## Native local host
 
-Follow the README setup. `make start` loads private `.env`
-settings through uv without executing shell content, creates missing private
-settings, and runs one API and one worker. If no administrator account exists, it prints a
-thirty-minute, one-use setup link; the account is created in the browser, not a
-terminal prompt. Invalid form input does not stop the app. Subsequent starts
-never reset credentials or reopen first-account creation. If the database needs
-a migration, startup stops before building: stop all API/worker writes, back up
-data, then run `make migrate`, `make library-import` and `make start` in that
-order. Do not combine them as parallel Make goals. Ctrl+C stops both services and preserves
-the persistent data. `make demo` is different: its temporary data is deleted when
-it stops. `make start` supports loopback HTTP or a configured private HTTPS
-gateway; `make dev` is loopback-only, and `make serve` requires the gateway.
+Follow the [README setup](../README.md#start-the-app). By default, `make start`
+first checks for a running [Docker installation](#container-package). For native
+startup, it creates the private settings file if missing, loads it through uv
+without executing shell content and runs one API and one worker. Keep the
+settings file private (mode 600). If no administrator account exists, it prints
+a thirty-minute, one-use link for creating the account in the browser.
+Invalid form input does not stop the app. Once an administrator exists,
+restarts preserve credentials and keep first-account creation closed.
+
+If the database needs a migration, startup stops before building.
+Stop all API and worker writes, back up data, then run `make migrate`,
+`make library-import` and `make start` in that order. Do not combine them as
+parallel Make goals. Ctrl+C stops both services and preserves persistent data.
+`make demo` deletes its temporary data when it stops. `make start` supports
+loopback HTTP or a configured private HTTPS gateway. `make dev` is loopback-only,
+and `make serve` requires the gateway.
+
 Run native commands from the repository root. `make bootstrap` installs the
 locked root Python dependencies into `.venv`, including development and
 CloudFormation validation tools on the Python 3.15.3 runtime selected by
 `.python-version`. The project requires Python `>=3.15.3` and uv `>=0.14.0`.
-`make dev-api` alone is a development API reload process;
-`make dev-web` alone is a frontend development server. Use the combined same-origin
-application for end-to-end practice. `/health/live` reports whether the API process
-is running. `/health/ready` returns unavailable if it cannot access the database
-or has not received a recent worker heartbeat. Neither check calls a paid provider.
+`make dev-api` launches only a reloading API. It skips `.env` loading and
+requires settings such as `SESSION_SECRET` in the process environment.
+`make dev-web` launches only the frontend development server. Use the combined
+same-origin application for end-to-end practice. `/health/live` reports whether
+the API process is running. `/health/ready` requires database access and a
+worker heartbeat within the last 150 seconds. Neither check calls a paid provider.
 
 Keep the setup link private and keep startup output out of shared logs. The
 browser removes the token from its address and exchanges it once for a setup
 cookie. The cookie is HttpOnly, restricted to the setup API, and valid for eight
-hours. It survives refreshes and API restarts with the same deployment secret.
+hours. It survives refreshes and API restarts with the same deployment secret
+and `APP_PUBLIC_ORIGIN`.
 Unsent passwords clear on reload. App updates delay their refresh action until
 account creation finishes. The unopened link expires after thirty minutes;
 Ctrl+C followed by `make start` issues a replacement for a native app.
@@ -256,14 +263,21 @@ is needed. A green automatic source check does not claim full release validation
 
 ## Retention, export and deletion
 
-Submitted photos become inaccessible when processing completes and are then
-deleted. After a crash or storage failure, a saved cleanup record lets the worker
-retry deletion. Failed/unprocessed photos default to 24 hours and are capped at 24;
-`PHOTO_RETENTION_HOURS` permits shorter retention. History defaults to 30 days;
-`HISTORY_RETENTION_DAYS` is bounded 1–365. The worker sweeps every 60 seconds while
-running. Expired photos are rejected by both the image API and the worker before
-inference, including when file deletion is delayed. Monitor readiness;
-downtime delays deletion of expired files.
+See the [data lifecycle diagram](FLOWS.md#data-lifecycle) for how image
+expiry and session history use different clocks.
+
+When a submission completes successfully, the app immediately blocks access
+to the image and the worker deletes it. Later review relies on the saved
+reading. After a crash or storage failure, a saved reference lets the worker
+retry deletion. Photos with rejected readings, failed jobs or unfinished
+processing expire 24 hours after submission by default. `PHOTO_RETENTION_HOURS`
+accepts 1–24. History expires 30 days after a session's last update by default.
+`HISTORY_RETENTION_DAYS` accepts 1–365.
+
+The worker checks for a due sweep between jobs, normally every 60 seconds.
+Long jobs and downtime can delay physical cleanup. The image API rejects
+expired photos and the worker checks expiry before image inference, even
+when file deletion is delayed. Monitor readiness.
 
 When deleting learners or expired history, the database transaction also queues
 the affected image storage keys for deletion. The worker removes those files
@@ -293,10 +307,14 @@ are in provider-call logs.
 
 ## Encrypted backup and restore rehearsal
 
+The [restore diagram](FLOWS.md#backup-and-restore) shows which inputs
+you need alongside the archive and which checks run during recovery.
+
 Stop API and worker writes. Backups use SQLite's backup API, then bundle referenced
-photos, checksums, database and deletion ledger. AES-256-GCM encrypts the archive;
-scrypt derives the key from a separately stored passphrase. Enter it through
-a hidden prompt, never a command-line argument or a checked-in variable. Copying
+photos, checksums, the database and the deletion ledger if present. AES-256-GCM
+encrypts the archive. Scrypt derives the key from a separately stored passphrase
+of at least 12 characters. Use the hidden prompt and keep the passphrase out
+of command-line arguments and checked-in files. Copying
 a live main SQLite file without its write-ahead log (WAL) is not a backup
 procedure. For a native installation:
 
@@ -305,14 +323,24 @@ make backup OUTPUT=/private/backup/tutor.enc
 make restore INPUT=/private/backup/tutor.enc OUTPUT=/private/restore-rehearsal LEDGER=/private/current/deletions.jsonl
 ```
 
-Both targets acknowledge that you stopped writes. The destination must not exist.
-They load the same private `.env` as `make start`, including a custom database
-path, and refuse to run while the native launcher holds that database's lock.
+Both targets acknowledge that you stopped writes. Use existing private parent
+directories and a new destination for each operation. Rehearse a restore before
+relying on a backup. The [restore command](../apps/api/src/math_tutor/backup.py)
+limits the encrypted file and total uncompressed content to 2 GiB each and
+accepts up to 10,000 entries, including the manifest. Backup creation does
+not enforce these restore limits.
+
+Both Make targets load the same private settings file as native `make start`,
+including any custom database path, and refuse to run while the native
+launcher holds that database's lock.
 Stop independently supervised services too; the lock cannot stop those writers.
 For Compose, stop both services and point the host backup settings at the mounted
 `data/math_tutor.sqlite3` and its adjacent objects/ledger. Compose overrides the
 database/data paths inside containers; `make backup` does not discover those
-overrides or stop Docker writers. Check the host-side paths before using it.
+overrides or stop Docker writers. Check the host-side paths and permissions
+first. The installation above restricts `data/` to UID 10001. The backup
+process needs permission to read the database, ledger and objects and create
+the native lock beside the database. Keep the directory private.
 Supply the **current** deletion ledger, even when restoring an old archive. If no
 learner was ever deleted, explicitly create an empty private ledger. Never replace
 a missing current ledger with an old empty one to bypass deletion preservation.
@@ -330,8 +358,9 @@ manager. Saved API keys require the original session secret for decryption; if
 you rotate it, replace the affected keys in administrator **Settings** and retest
 connections.
 Encryption does not protect against someone who has both the database and that
-secret. Restore writes `math_tutor.sqlite3`, `objects/` and `deletions.jsonl` into
-the new output directory. To switch a native app, update `DATABASE_URL` in the
+secret. Restore writes `math_tutor.sqlite3` and `deletions.jsonl` into the new
+output directory and includes `objects/` when the archive contains photos.
+To switch a native app, update `DATABASE_URL` in the
 private settings to the restored database. For Compose, keep both services stopped while
 switching the shared host data mount to that directory and set UID/GID 10001
 ownership. Keep the previous directory until the restored app passes its isolated
@@ -339,19 +368,25 @@ startup and sign-in checks in [ACCEPTANCE](ACCEPTANCE.md).
 
 The operator must enforce the default seven-day encrypted-backup retention
 window; the local CLI does not schedule deletion. Keep the passphrase separately.
-Account for exported downloads and old backups when fulfilling deletion requests.
+Account for exported downloads, old backups and any separate provider retention
+when fulfilling deletion requests.
 
-Optional encrypted S3 transfer is an explicit operator CLI:
+The optional S3 transfer runs from the operator CLI. Use a workload role
+and check the [Boto3 credential chain](https://docs.aws.amazon.com/boto3/latest/guide/credentials.html)
+for settings that take precedence over the instance role. To upload an
+encrypted backup, run this command with the intended bucket, region and UUID.
 
 ```bash
 uv run --locked --no-env-file python -m math_tutor.cloud_archive put --bucket YOUR_PRIVATE_BUCKET --region YOUR_REGION --key YOUR_BACKUP_UUID --file /private/backup/tutor.enc
 ```
 
-`get` requires a new output file; `delete` removes the current key. Transfers are
-capped at 64 MiB, accept only the encrypted archive format, use TLS and role-based
-SDK credentials, and never run from learner requests. Older versions in a
-versioned S3 bucket expire under its lifecycle rules; DeleteObject does not
-remove them immediately.
+`get` requires a new output file. Uploads and downloads use TLS, enforce a
+64 MiB limit and check the archive header. Restore authenticates the contents.
+In the reference template's versioned bucket, `delete` adds a
+[delete marker](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html).
+The lifecycle rule expires current versions after seven days. Each older
+version has a separate seven-day retention period starting when it becomes
+noncurrent. Account for this additional time when reviewing deletion requests.
 
 ## EC2/EBS reference deployment
 
@@ -374,8 +409,17 @@ host in the same availability zone, restore configuration, and verify integrity
 and readiness before opening access. This design has downtime and no automatic
 failover or cross-zone database replication.
 
-The template retains the data volume and backup bucket on stack deletion;
-retained resources continue to incur costs. Its 80% monthly budget notification
-is an alert, not a hard spending cap. SSM/network/certificate access and the chosen
-AMI are account-specific operator checks. No EC2 resources, secrets, DNS records,
-S3 buckets, or Bedrock invocations were created during implementation.
+Before provisioning, estimate monthly costs for the selected region with the
+[AWS Pricing Calculator](https://aws.amazon.com/aws-cost-management/aws-pricing-calculator/).
+Include EC2 runtime, root and data EBS volumes, public addresses and outbound
+traffic where applicable, S3 backup storage and requests including retained
+versions, Secrets Manager, logs and any model calls. The
+[template](../infra/aws/household.json) retains the data volume and backup
+bucket on stack deletion. These resources can continue to incur charges.
+Its [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)
+email triggers when actual monthly costs exceed 80% of the budget. It applies
+to the account without a stack filter and does not stop spending.
+
+AWS references checked December 19, 2026. SSM, networking, certificate access
+and the chosen AMI still need account-specific verification. No resources
+were provisioned during this review.

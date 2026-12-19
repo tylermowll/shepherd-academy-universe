@@ -172,9 +172,10 @@ workflow applies. External quality/device/recovery acceptance remains in
 Surviving implementation choices are one typed submission command with `kind`,
 separately bounded raw photo endpoints, authenticated no-store exports, and fixed
 server inference budgets. Generated OpenAPI defines the wire contract. Exports
-cannot revoke copies already downloaded by an administrator. Provider calls have
-at most six operation calls, a 90-second deadline, one image and no automatic
-schema-repair retry. D009 supersedes the old photo-confirmation semantics.
+cannot revoke copies already downloaded by an administrator. Each operation
+permits at most six provider calls. Each call has a 90-second deadline, accepts
+at most one image and has no automatic schema-repair retry. D009 supersedes
+the old photo-confirmation semantics.
 
 OpenAPI generation has an isolated TypeScript workspace to satisfy upstream peers.
 The optional WebLLM prototype uses a narrow runtime-checked ESM adapter because
@@ -285,7 +286,8 @@ permission rather than keeping the owner token until form submission. Docker
 issuance uses owner-only tmpfs and checks the first-account condition under the
 same database lock. PWA updates defer refresh during setup.
 
-**Amended by T53 (2026-10-18):** The maintainer replaced the original
+**Historical T53 amendment (2026-10-18).** [D017](#d017--household-account-names-and-password-convenience-2026-10-22)
+supersedes the six-character minimum below. At T53 the maintainer replaced the original
 origin-dependent password minimum and local-only account restriction with one
 6–256-character policy for administrator and learner accounts on both loopback
 HTTP and HTTPS, without composition rules. Existing accounts with passwords of
@@ -386,6 +388,10 @@ The maintainer explicitly selected one root `pyproject.toml`, `uv.lock`,
 Python 3.15. Application source, migrations and tests remain under `apps/api`;
 Make, CI, native startup and container builds use the root project. Remove the
 separate infrastructure project and Python 3.14 pin.
+
+The validator exception and lock counts below describe the October consolidation.
+See [current compatibility constraints](DEPENDENCIES.md#compatibility-constraints)
+for the updated validator and its Python support.
 
 cfn-lint 1.57.2's [published Python upper bound](https://pypi.org/pypi/cfn-lint/1.57.2/json)
 lags its [merged Python 3.15 decoder fix](https://github.com/aws-cloudformation/cfn-lint/pull/4717).

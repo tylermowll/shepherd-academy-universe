@@ -1,12 +1,18 @@
 # UI/UX review — current status
 
-The latest interface review is T83 below. T84 subsequently published and privately
-deployed that application, with a complete 154-case hosted browser pass and
-exact-image/served-asset checks. Its hosted aggregate still hit the old cleanup
-time limit; [T84](TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
-distinguishes passing executed steps from that cancelled job result. T85 then made
-expensive validation local-first. T86 verified a later Python lock refresh without
-another UI/browser review or private deployment.
+The latest focused interface review is [T83](#t83-active-learning-workbench-2026-10-29).
+[T84](TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
+records its private deployment, a 154-case hosted browser pass and a hosted
+job that timed out during cleanup. T85 then made full validation local-first.
+
+[T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19)
+added on-demand loading for workspaces, math and QR codes. The local suite
+passed 160 Chromium cases, including sign-out during a session change,
+workspace load failure, readable fallback text for formulas and update
+deferral during request recovery. The production build cleared the earlier
+chunk-size warning. See [performance measurements](TASKS.md#performance-evidence)
+for the controlled comparison and [acceptance](ACCEPTANCE.md#known-implementation-gaps)
+for the shared model approval issue.
 
 This page preserves dated review evidence. Older sections describe behavior and
 coverage at their recorded revisions; the T83 workbench supersedes earlier action
@@ -247,7 +253,7 @@ evidence live in [TASKS](TASKS.md#t69--correct-the-uiux-findings-and-publish-202
 Earlier committed reviews remain in Git history; T68's dated findings and commands
 are retained in TASKS rather than duplicated here.
 
-## Corrections
+### Corrections
 
 | Finding                                         | Behavior corrected in T69                                                                                                                                                                                                    | Regression coverage                                                                                                    |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -269,7 +275,7 @@ JSON shapes are unchanged. RequestRecovery replaces the separate reload-only
 receipt UI and also serves ordinary owned photos; the phone upload token keeps
 its independent scope.
 
-## Validation
+### Validation
 
 - `make check` passed: 329 backend unit, 11 toolchain and 305 frontend tests,
   lint/format/types, build, contract drift, credential scan and infrastructure checks.
@@ -278,7 +284,7 @@ its independent scope.
   one worker and zero retries. The 12 focused correction cases also passed; they
   overlap this total.
 
-The existing JavaScript chunk-size warning remains. Exact commands and corrected
+The JavaScript chunk-size warning was present at T69. Exact commands and corrected
 test-fixture failures are recorded in T69; no governing assertion was removed.
 Tests use temporary synthetic data, mock/loopback providers and explicit environment
 isolation. They exercise software behavior rather than actual tutoring quality.

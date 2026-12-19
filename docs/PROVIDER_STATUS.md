@@ -5,10 +5,11 @@ current selections in the installation's **Settings**; [TASKS](TASKS.md) records
 the last observed deployment.
 
 Repository checks do not refresh live connection tests or provider agreements.
-T84 records the last private application release. Later dependency changes
-have separate validation in [TASKS](TASKS.md). Historical
-model selections and test results do not establish current eligibility, probe
-freshness or teaching quality for a chosen installation.
+[T84](TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
+records the last private deployment. Later source checks, including
+[T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19),
+used synthetic data. Historical selections and test results do not establish
+current eligibility, test freshness or teaching quality for a chosen installation.
 
 Every live adapter is implemented and tested against its request and response
 contracts. Live verification is still pending for the exact model, runtime and
@@ -37,12 +38,16 @@ example does not verify an endpoint or model.
 
 ## Test and select the tutor and photo reader
 
+The [model selection diagram](FLOWS.md#model-selection-and-routing) follows
+one role from saving a connection to checking permission on a practice call.
+
 1. In the administrator app, open **Settings → Models** and select
    Ollama, vLLM, a compatible API, or Meta. Enter the exact installed/approved
    model ID and endpoint, and an API key if required. Review model/provider terms,
    intended audience and data handling. Set image support and context limits to
-   match the model; a text-only connection cannot receive images. Saving sends no
-   model request and does not change the active models.
+   match the model. A text-only connection cannot receive images. Saving sends
+   no model request and leaves the selected connection IDs in place. Editing
+   a selected connection can interrupt learner access until reactivation.
 2. Open **Data & privacy** in Settings. These installation-wide limits apply
    in addition to each connection's limits. Enable cloud processing only
    deliberately. Adult-only connections require an adults-only app audience and an
@@ -52,26 +57,26 @@ example does not verify an endpoint or model.
    do not impose a provider-specific audience value. Explicit deployment
    `ALLOW_CLOUD_INFERENCE` and `APP_AUDIENCE` values lock their UI controls; absent
    values allow saved Settings policy, defaulting to cloud off and mixed ages.
-   Local connections stay local and never fall back to cloud.
-3. On the saved connection in **Models**, explicitly authorize the synthetic
-   test for each required role. Saved changes are visible to API and worker without
-   restarting.
-   The tutor test makes two bounded sample calls, checking activity generation
-   and feedback. The photo test makes one call using the current photo-reading
-   schema and must
-   return the known synthetic `1/2` transcription as a clear, unambiguous reading;
-   mere HTTP success is insufficient. Each request has up to 90 seconds, with a
-   180-second overall test deadline and no automatic retry. Incomplete responses
-   may still be billed. A matching test lasts seven days and becomes stale after
-   connection, capability, key or applicable test-version changes. Current
-   versions are tutor v4 and photo reader v2; pre-T44 tutor tests are stale.
-   These probe versions are separate from the activity/guidance prompt versions
-   used during practice and evaluation.
-4. On the tested connection, choose **Use as tutor** or **Use as photo reader**
-   and acknowledge where it will process data. The current-model summary shows
-   the saved connection/model for each role. Each action changes only that role;
-   a stale choice is rejected and refreshed rather than overwriting a later
-   selection. This app-wide selection changes future learner work. Record exact runtime,
+   The app never falls back from a local connection to a cloud provider.
+3. In **Models**, choose **Test tutor** or **Test photo reader** on the saved
+   connection and authorize a synthetic test for each required role. The API
+   and worker see saved changes without restarting.
+   The tutor test makes up to two calls, checking activity generation and
+   feedback. The live photo test makes one call. It requires the synthetic
+   fraction `1/2` after trimming whitespace, `quality=clear`, confidence of at
+   least 0.85 and no rejection reason. The reader may note incidental uncertainty.
+   Each request has up to 90 seconds, with a 180-second overall test deadline
+   and no automatic retry. Incomplete responses may still be billed.
+   A passing test lasts seven days unless the connection, capabilities,
+   browser-managed key or test version changes. A policy change can block
+   use even with a passing test. The tests use tutor v4 and photo reader v2,
+   separate from the practice prompt versions.
+4. Review where the tested connection will process data. Check the authorization
+   box, then choose **Use as tutor** or **Use as photo reader**. Verify both
+   connections and models in the summary. Each action updates one role's
+   selection and rejects a stale selection for that role. When editing a
+   shared connection, [check its approval scope](#editing-a-selected-connection).
+   This app-wide selection changes future learner work. Record exact runtime,
    model, configuration and prompt versions, date, sample counts, failures,
    latency, token usage and human review.
    A failed local connection never invokes an alternate provider.
@@ -90,14 +95,27 @@ host interface reachable from the Docker bridge. A loopback-only listener is not
 reachable through that alias. Restrict the model port with the host firewall.
 Phones connect only to the app's HTTPS gateway.
 
-Saved keys are encrypted in the private SQLite database and never returned in
-responses, errors or learner exports. Edit a connection to keep, replace or
+### Editing a selected connection
+
+Keys saved in Settings are encrypted in the private SQLite database and never
+returned in responses, errors or learner exports. Edit a connection to keep, replace or
 remove its key. Changing the endpoint cannot silently reuse the old credential.
-Connection or key changes invalidate prior tests. Retest the connection and select
-it again with **Use as tutor** or **Use as photo reader** in **Models** before learner use; a successful test alone never
-activates changed settings. If the deployment secret changes,
-replace unreadable keys in Settings and retest; preserve that secret separately
-when backing up the database (D010).
+Configuration or key changes in Settings invalidate prior tests. Retest each
+intended role, approve the connection and check both selections in **Models**
+before learner use. Saving an unchanged form preserves tests and approval.
+If the deployment secret changes, replace unreadable keys in Settings and retest.
+Keep the secret separate from the database backup (D010).
+
+**Shared connection limitation.** Tests and route selections are per role,
+but the [activation handler](../apps/api/src/math_tutor/api/providers.py)
+stores approval on the connection. If both roles already use the same edited
+connection, reactivating either one can resume **both** once their respective
+tests pass. This falls short of the
+[per-role approval requirement](SPECIFICATION.md#primary-screens).
+If the changed model should receive only one kind of work, move the other
+role to a different approved connection before reactivation.
+
+### Limits and diagnostics
 
 **Advanced connection options** separates the model's context limit from **Model
 response limit**, which defaults to 16,384 output tokens. The response limit
@@ -106,7 +124,7 @@ limits to the actual model and server. Meta connections also support **Thinking
 effort**: Provider default, Minimal, Low, Medium, High and Xhigh. Provider default
 omits the parameter. Thinking can consume output tokens and increase time and cost;
 the choice applies to both tests and practice. After changing these settings,
-save, retest and select the roles again. Other adapters omit this parameter.
+save, retest and check both selections again. Other adapters omit this parameter.
 
 Connection tests retain safe diagnostics across reloads: stage, failure phase,
 code, completion reason, HTTP status, duration, requests started, thinking effort
@@ -115,18 +133,27 @@ the UI displays the latest 10. They contain no prompts, responses, images or key
 Practice call records may also retain reported token and reasoning-token counts,
 without raw reasoning. Activity difficulty is a separate learner control.
 
+### File-managed connections
+
 Advanced operators can set `PROVIDER_CONFIG` to a reviewed private file based on
 [providers.example.yaml](../config/providers.example.yaml). These connections
 appear read-only in Settings. The API and worker reload the file when resolving
 configuration. Replace the file atomically so neither process reads a partially
-saved file, then retest affected roles. Restart
-the processes or recreate containers when changing environment variables, mounted
-paths or environment-supplied credentials. Bedrock uses this file-managed path
+saved file, then retest affected roles. Restart the processes or recreate
+containers when changing environment variables, mounted
+paths or environment-supplied credentials. Retest after rotating a key in the
+environment, even if Settings still shows a passing test. The
+[test fingerprint](../apps/api/src/math_tutor/providers.py) includes the
+environment variable name and credential revision but cannot detect a change
+to the variable's value alone. Bedrock uses this file-managed path
 with workload IAM credentials. File-managed and browser-managed identifiers must
-not collide. See [RUNBOOK](RUNBOOK.md#container-package) for container mounts.
+not collide. Saved role selections override the file's `routes`.
+See [RUNBOOK](RUNBOOK.md#container-package) for container mounts.
 
-Select both **tutor** and **vision** for photo-based practice. They may point to the
-same model or to separate local/API models. Connection tests check communication,
+### Practice calls
+
+Select a **tutor** and a **photo reader** (`vision`) for photo-based practice.
+They may use the same model or separate models. Connection tests check communication,
 the current activity/feedback/reading formats and the known test photo's reading.
 Teaching and general handwriting quality need review in the app using
 [TUTOR_EVALUATION](TUTOR_EVALUATION.md) before claiming those tasks work well on
@@ -159,9 +186,10 @@ The lower-level math/vision evaluator remains an
 [adapter diagnostic](TUTOR_EVALUATION.md#adapter-diagnostic). It uses the current
 reading/feedback schemas with `adapter-diagnostic-v2` prompts, independent of the
 application's teaching context. `make eval-live PROVIDER=YOUR_CONFIGURED_ID`
-permits at most three synthetic text calls; the vision CLI permits 1–30 rendered
-image calls. Its reports require human review and do not establish teaching or
-handwriting quality.
+permits at most three synthetic text calls. The vision CLI permits 1–30 rendered
+image calls and has a [PNG/JPEG mismatch](TUTOR_EVALUATION.md#adapter-diagnostic)
+for Chat Completions and Bedrock. Its reports require human review and do not
+establish teaching or handwriting quality.
 
 The browser-model prototype is not exposed in the current app. Its modules and
 runtime/model hashes remain under `apps/web/src`, including

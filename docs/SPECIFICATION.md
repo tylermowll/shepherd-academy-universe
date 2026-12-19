@@ -38,7 +38,11 @@ record; recheck versions, capabilities and terms when changing an integration.
 
 ### The project in one workflow
 
-**Choose a topic → receive an AI-generated activity → photograph or type your work → see the reading → receive specific guidance → revise or discuss → get the next appropriate activity.**
+Choose a goal and topic, add any source material and start learning.
+The learner can type work, ask a question or send a photo. The conversation
+shows a photo's reading before feedback. The learner can revise, discuss,
+choose another activity or finish. See the [practice and History diagram](FLOWS.md#practice-and-history)
+and [reading choices](FLOWS.md#reading-and-discussion).
 
 The product is a flexible AI tutor across math, writing, reading, history,
 social studies, science, and other subjects. It interprets the student's
@@ -169,6 +173,11 @@ itself solve on-device inference.
 | Session review            | Show submitted work, readings, guidance, assistance and unresolved points with source/version metadata                                                            |
 | Administration/evaluation | Revoke devices, delete/export learner data, view provider health and redacted usage, run synthetic evaluations                                                    |
 
+The administration screen currently offers connection tests and their
+diagnostics. Redacted usage totals are available through the administrator
+API (`GET /api/v1/admin/usage`). The broader synthetic suites run through
+the [evaluation commands](TUTOR_EVALUATION.md).
+
 Keep learner navigation separate from administrator controls. The learner cannot edit endpoints, credentials, retention, age eligibility, or system safety rules.
 
 **Management** shows administrators **Users**, **Settings** and **Help**;
@@ -266,11 +275,13 @@ connection editing, explicitly authorized synthetic tests and role activation
 in one flow. Saving, testing and activation remain separate actions. Show the
 authoritative current tutor and photo-reader connection/model above the flow;
 saved cards distinguish active roles from test readiness. **Use as tutor** and
-**Use as photo reader** authorize and change only the requested role. Each
-activation includes its expected-current selection, rejects stale changes and
-returns saved role choices before success is displayed. Unchanged saves preserve
-valid tests and selection; configuration or credential changes invalidate the
-relevant evidence. A blocked connection explains each missing requirement and
+**Use as photo reader** must authorize and change only the requested role.
+The [known approval gap](#capability-and-policy-routing) affects connections
+already selected for both roles. Each activation includes the expected
+current selection, rejects stale changes and returns saved role choices before
+success is displayed. Unchanged saves preserve valid tests and selection.
+Configuration or credential changes must invalidate the relevant evidence.
+A blocked connection explains each missing requirement and
 links to it. Section 8 defines configuration and secret handling.
 
 Learner usernames are unique after Unicode, whitespace and case normalization,
@@ -312,7 +323,7 @@ turn explanation or review into a reading-comprehension task. Preserve source
 ownership, selected-section limits and all active-assignment boundaries.
 
 An optional typed `learning_level` selects a target reading band (`grades_k_2`,
-`grades_3_5`, `grades_6_8`, `grades_9_12`, or `adult`), math grade K–8 or a
+`grades_3_5`, `grades_6_8`, `grades_9_12`, or `adult`), math grade K–12 or a
 named math course, or a learner-described other course/level of up to 80
 characters. Its `subject` discriminator is `reading`, `math`, or `other`.
 The math courses are pre-algebra, Algebra 1, geometry, Algebra 2, precalculus,
@@ -368,7 +379,9 @@ invent published attribution. Preserve source text literally, including
 currency, markup-looking punctuation and Unicode. Pasted/imported text allows
 50,000 Unicode codepoints; photo transcriptions, generated passages and homework
 references allow 8,000. Oversized drafts stay visible with an explicit
-validation error. Guided passages must also fit the selected section length.
+validation error. In guided mode an AI-written passage must fit one section.
+Longer supplied texts are split into sections of at most 900, 1,800
+or 3,600 code points for short, standard or long sections respectively.
 Guided and whole-text modes keep the amount of text separate from activity
 difficulty. Explicit section navigation preserves source offsets and reading
 position across restart. Saved material remains navigable after generation
@@ -412,12 +425,12 @@ authored-answer fallback.
 
 Practice collects the learning intent, topic and relevant material in one form,
 with optional difficulty and guidance settings. It supplies `initial_activity`
-with session creation so the session,
-first activity and pending job are saved in one transaction. A repeated request
-key returns the same session and activity. Photo references create the capture
-step directly and open their existing upload/phone controls inline on the same
-Practice route. No extra setup page or photo-approval gate is introduced. The
-current guidance-style explanation is visible beside its control.
+with session creation so the session, first activity and any generation job
+are saved in one transaction. A repeated request key returns the same session
+and activity. Photo sources create a capture step with upload and phone controls
+on the same Practice route. The reading job is queued when the photo arrives.
+No extra setup page or photo-approval gate is introduced. The current
+guidance-style explanation is visible beside its control.
 Menus beside the message box are mutually exclusive and close on action, Escape
 and outside clicks.
 
@@ -535,23 +548,12 @@ enforcement. Report unfinished quality checks clearly.
 
 Use a **modular monolith**: one Python codebase, one React application, one SQLite database on local disk, and a separate worker process from the same Python codebase. The initial deployment runs one API process and one worker on one host, serving one household. [D004](DECISIONS.md#d004--sqlite-for-the-initial-deployment-2026-09-06) records the maintainer-approved change from PostgreSQL.
 
-```text
-Browser / installed PWA
-         |
-         | same-origin HTTPS; cookie session
-         v
-Gateway: static frontend + /api reverse proxy
-         |
-         v
-FastAPI routes -> application services -> domain rules
-         |                    |
-         v                    v
-SQLite (local disk)     private image storage
-         |
-         | durable jobs; claim/lease/retry
-         v
-Worker -> provider router -> mock / Meta / Ollama / vLLM / Bedrock
-```
+The [system diagram](FLOWS.md#system-architecture) shows the browser,
+shared storage and model connections. The browser or installed PWA reaches
+FastAPI through private HTTPS or direct loopback HTTP. FastAPI serves the
+built UI and API. The worker claims [durable jobs](FLOWS.md#background-jobs)
+from SQLite and routes learner requests to the selected models. Administrator
+connection tests run through the API. See [model selection and routing](FLOWS.md#model-selection-and-routing).
 
 ### Module boundaries
 
@@ -566,7 +568,11 @@ exact arithmetic in domain code and provider request/response formats in
 adapters. The frontend consumes generated API types, not independently
 maintained copies.
 
-Use ordinary synchronous SQLAlchemy operations through Python's sqlite3 driver and synchronous provider adapters in the initial implementation. FastAPI routes performing synchronous work use `def`; learner model calls happen in the worker rather than blocking an `async def` route; administrator probes use the bounded provider executor. An asynchronous rewrite is not a version-1 requirement.
+Use synchronous SQLAlchemy through Python's sqlite3 driver and synchronous
+provider adapters. Most routes use `def`. Photo endpoints stream the body
+asynchronously and move decoding and the SQLite writer wait off the event
+loop. The worker runs learner model calls. Live calls, including administrator
+probes, use the bounded provider executor.
 
 ### Why one database
 
@@ -627,7 +633,7 @@ and dated verification in [TASKS](TASKS.md). See
 | Image handling    | Pillow; `pillow-heif`                                                           | Bounded raster decoding; EXIF orientation and metadata stripping                                            |
 | Authentication    | Server-side opaque sessions; Argon2id administrator and learner password hashes | No tokens in localStorage; learner sign-in and revocation                                                   |
 | Tests             | pytest, Hypothesis, Vitest, Testing Library, Playwright                         | Unit, property, integration, UI, and end-to-end coverage                                                    |
-| Packaging         | Native development; optional Docker Compose gateway/API/worker                  | One host and shared local data directory; model server optional; no database service                        |
+| Packaging         | Native processes or Docker Compose API and worker                               | One host with shared local data, a separate HTTPS gateway for phones and no database service                |
 | CI                | GitHub Actions                                                                  | Locked installs, real tests, secret/dependency checks, synthetic-only artifacts                             |
 
 Toolchain selection and compatibility exceptions are recorded in
@@ -709,7 +715,20 @@ do not stream raw JSON or unvalidated model judgments into the learner UI.
 
 Configure two logical routes: `vision` and `tutor`. They may use the same model, or local image interpretation followed by another tutor backend. Route selection must satisfy **both** technical capability and privacy/age policy. Even a transcription can contain personal information; sending only extracted text to the cloud is still a data transfer.
 
-An adapter must explicitly declare a supported capability and pass synthetic probes before the corresponding role can process learner work. Model self-description is not reliable capability discovery. Do not silently drop images or schema requirements to make an API call succeed.
+A live adapter must explicitly declare a supported capability and pass a
+matching synthetic probe within the past seven days before that role can
+process learner work. The deterministic mock is available without a probe.
+Model self-description is unreliable for capability discovery. Do not silently
+drop images or schema requirements to make an API call succeed.
+
+**Known approval gap (verified December 19, 2026).** Section 3 requires
+independent authorization of each role. The [selection handler](../apps/api/src/math_tutor/api/providers.py)
+updates only the requested role, but clears `requires_approval` for the entire
+connection. When both roles already point to the same edited connection and
+both tests pass again, activating just one role can make both available.
+The [routing checks](../apps/api/src/math_tutor/providers.py) still enforce
+each role's probe and the learner's eligibility and cloud policy. See
+[editing a selected connection](PROVIDER_STATUS.md#editing-a-selected-connection).
 
 For structured output, prefer the provider's native schema mechanism when available; otherwise use a bounded JSON-only prompt and validate locally. The current implementation permits no automatic schema repairs or transport retries (D006/D008); all calls count toward the operation budget. Do not use regex to extract a convenient object from arbitrary prose and treat it as a successful validated result. Never reinterpret a refusal as malformed JSON and repeatedly pressure the model to answer.
 
@@ -731,6 +750,11 @@ and pending request policy where applicable. API and worker see saved changes
 without a process restart. Global cloud/audience controls are available to the
 adult in Settings; deployment environment restrictions remain authoritative and
 are explained when they lock a control. Demo mode cannot be changed in the UI.
+The app checks household cloud and audience policy separately from capability
+tests. Changing that policy can block a previously tested connection while
+its test is still current. For file-managed credentials, changing only an
+environment variable's value leaves the saved test intact. Retest after
+rotation as described in [file-managed connections](PROVIDER_STATUS.md#file-managed-connections).
 
 `configured_context_limit` is operator-declared model metadata used for
 conservative request budgeting, not a request to allocate that window. Accept
@@ -770,8 +794,9 @@ Disabled examples may contain placeholders; enabled routes may not. `host.docker
 Enforce a bounded request budget in the database. Transport retries and schema
 repairs both count. Honor valid throttling hints with randomized retry delays,
 and do not retry ordinary authentication/validation errors.
-Estimated cost is shown only when a dated pricing configuration exists;
-otherwise show reported tokens and mark cost unknown. Do not hardcode today's
+Show estimated cost only when a dated pricing configuration exists. The
+current usage endpoint aggregates reported input and output tokens from the
+latest 10,000 model-call records and marks cost unknown. Do not hardcode today's
 prices into business logic.
 
 ## 9. Data model and invariants
@@ -827,32 +852,38 @@ Essential invariants:
 
 ## 10. API and job lifecycle
 
-The API exposes `/health` and `/health/live` for liveness and `/health/ready`
-for database/worker readiness. Application routes use `/api/v1`. Generate `contracts/openapi.json` from FastAPI and the TypeScript client/types from that file. Treat generated files as read-only and make CI reject drift.
+The API exposes `/health` and `/health/live` for liveness. Readiness at
+`/health/ready` requires a working database and a worker heartbeat no older
+than 150 seconds. These probes make no model calls. Generate
+`contracts/openapi.json` from FastAPI and the TypeScript types from that file.
+Treat generated files as read-only and make CI reject drift.
 
-The tutoring-session list returns metadata and activity counts only. Fetch one
-owned session's full activities, readings and conversation by ID. Routine
+The tutoring-session list returns only metadata and activity counts for the
+100 most recently created tutoring sessions owned by the learner. Fetch one owned
+session's full activities, readings and conversation by ID. Routine
 conversation polling must not download other saved sessions' content.
 
 [Generated OpenAPI](../contracts/openapi.json) defines exact methods and typed
-schemas. Application route families below use `/api/v1`; health probes do not:
+schemas. The following application routes use the `/api/v1` prefix.
 
 | Route family                                          | Access and behavior                                                                                                        |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `/auth/session`, `/auth/login`, `/auth/logout`        | Minimal session/CSRF bootstrap and rate-limited opaque-cookie account sign-in                                              |
+| `/auth/accounts`                                      | Sign-in names and roles for the requested role, available before login under D017                                          |
+| `/auth/password`                                      | Administrator changes their password, revokes all prior administrator sessions and receives a replacement session          |
 | `/auth/setup` and `/auth/setup/session`               | One-use owner-link exchange and scoped first-account creation; never public setup-token issuance or account reset          |
 | `/admin/learners`                                     | Administrator-managed credentials, browser revocation, authenticated export and deletion                                   |
 | `/tutor/sessions`                                     | Learner-owned topic/initiative/difficulty sessions, atomic initial activity and subsequent generation/settings/history     |
 | `/reading/sources`, `/reading/import`                 | Either signed-in role may browse the public catalog. Only the owning learner may import local or remote text.              |
-| `/learners/{id}/features`, `/sessions/{id}/finish`    | Owning learner only, including reading availability and closing a session                                                  |
+| `/learners/{id}/features`, `/sessions/{id}/finish`    | Owning learner only, including tutor and photo availability, processing location and closing a session                     |
 | `/images/preview`, `/submissions/{id}/image`          | Learner-only preview and access to an owned, unexpired image                                                               |
 | `/problems/{id}/phone-uploads`, `/phone-uploads/{id}` | Owning learner only for link creation, replacement and revocation                                                          |
 | `/problems/{id}/submissions`, `/problems/{id}/photos` | Owned versioned work/questions and bounded raw photo submission; persist before returning durable operation state          |
 | `/tutor/request-receipts/{key}`                       | Owned acceptance lookup and explicit resolution of interrupted commands without work replay                                |
 | `/operations/{id}`                                    | Owned polling, bounded retry and cancellation; discard late results                                                        |
 | `/admin/providers`                                    | Administrator-only save, policy, synthetic tests and separate active-role selection; credentials remain write-only         |
+| `/admin/usage`                                        | Administrator-only usage summary for up to 10,000 recent model calls with reported token totals and unknown estimated cost |
 | `/phone-upload`                                       | Expiring upload capability; no learner browsing or account access                                                          |
-| `/health/live`, `/health/ready`                       | Content-free readiness, never paid inference                                                                               |
 
 `GET /reading/sources` returns `SourceCatalogPublic`: local `items`, matching
 `total`, `offset`, `limit`, all stored `categories`, and separately identified
@@ -867,9 +898,13 @@ Search terms are literal casefolded text, not SQL patterns or retrieval URLs.
 at most 100 slug characters. A local ID returns one signed passage preview;
 `nasa_news` explicitly invokes the live-feed path and may offer multiple previews.
 
-Work-creating commands require `Idempotency-Key`. Versioned mutations reject
-stale assignments with `409` and a safe explanation. Serialize conflicting
-active operations for one activity rather than interleaving their results.
+The [web client](../apps/web/src/client.ts) supplies headers that handlers
+read directly from the request. Cookie-based mutations require `X-CSRF-Token`.
+Creating sessions, activities, submissions or phone links requires an ASCII
+`Idempotency-Key` of 1–128 characters. Submitting a photo via the phone link
+limits that key to 80 characters. Image previews and uploads take raw bytes.
+Versioned mutations reject stale assignments with `409` and a safe explanation.
+Serialize conflicting operations for one activity to avoid interleaving results.
 For private learner endpoints reject a missing, expired, revoked or disabled
 session with `401` and an administrator session with `403` before object lookup.
 Return `404` for another learner's resource or a missing one. Check CSRF on
@@ -881,15 +916,19 @@ write transaction. Release it before returning, including for duplicate receipts
 
 ### Phone camera companion
 
+The [phone sequence diagram](FLOWS.md#phone-companion) follows a single
+upload from the QR code to the receipt and the result on the computer.
+
 The signed-in learner who owns the activity may delegate one photo submission
 to a phone without account sign-in. An unused two-hour link shows the current
 activity text and processing disclosure and permits bounded preview and one
 photo submission. After upload it shows a content-free receipt. It never grants
 session browsing or confirmation. Store only the secret's hash and bind it to
 the issuing device session, problem and assignment version. The QR carries the
-secret in a fragment. Requests present it in a header. Generate QR images
-locally. Reject grants issued under an administrator session, including older
-links, with `410`. Revalidate the issuing session, learner, problem, session state and
+secret in a fragment. Companion requests omit cookies and send the secret in
+`X-Photo-Token`. Generate QR images locally. Reject grants issued under an
+administrator session, including older links, with `410`.
+Revalidate the issuing session, learner, problem, session state and
 provider policy before accepting bytes and again after decoding. A replacement
 link invalidates the previous link. Identical retries acknowledge one
 submission; reuse with different bytes is rejected. Expired links are swept. In
@@ -901,12 +940,19 @@ the phone into a learner account.
 
 ### Submission state machine
 
-Primary workflow: topic/reference → durable generation → assigned activity;
-typed work/discussion → durable tutoring → guidance; photo → reading → automatic
-tutoring when clear, or rejection with advice when uncertainty prevents useful
-feedback. A clear reference photo resumes generation of a distinct activity
-instead of reviewing the original. The reading persists and is displayed before
-feedback. There is no approval gate.
+The [photo processing diagram](FLOWS.md#photo-processing) shows how the
+purpose of the photo determines the next stage. Persist the reading and
+show it before feedback. Continue automatically when the task-relevant
+content is clear. There is no approval gate.
+
+| Input                               | Processing                                              | Result                                  |
+| ----------------------------------- | ------------------------------------------------------- | --------------------------------------- |
+| Topic or typed material             | Queue activity generation                               | Assigned activity                       |
+| Typed work or discussion            | Queue tutoring                                          | Guidance                                |
+| Photo of work                       | Interpret, save the reading and queue tutoring          | Guidance on the work                    |
+| Photo of a passage or notes         | Interpret, save the text and queue generation           | Activity using the text                 |
+| Homework photo                      | Interpret, save the reference and queue generation      | Distinct practice on the same concepts  |
+| Any photo with blocking uncertainty | Save the uncertain report and stop automatic processing | Specific clarification or retake advice |
 
 After a rejected reference-photo reading, the learner can discuss the uncertain
 report before an activity exists. Accept only owned, versioned text questions in
@@ -919,15 +965,7 @@ Persist source-reading and source-discussion job stages separately from learner
 work. A later clear retake must not reclassify earlier failed or canceled source
 discussions as evidence of the learner's work.
 
-```text
-Activity:        queued -> generating -> assigned
-Typed work:      queued -> tutoring -> completed
-Photo work:      queued -> interpreting -> queued -> tutoring -> completed
-Reference photo: reading -> distinct activity generation
-Unclear photo:   interpreting -> failed with specific clarification advice
-```
-
-These are product stages; stored job/status values are defined by the schemas.
+The schemas define stored job and status values for these product stages.
 Failed/canceled stages preserve accepted work and safe errors. Permitted retries
 resume the saved stage within the operation's budget. Reading rejection requires
 cleaner/clarified work rather than repeatedly rereading the same unusable photo.
@@ -936,14 +974,17 @@ Advertise retry availability only when the job's retry and call budgets, current
 activity/version, open session and absence of a conflicting operation permit the
 transition. The retry endpoint enforces the same conditions.
 
-Owned typed and photo requests expose receipt lookup and safe resolution in the
+The [interrupted request diagram](FLOWS.md#interrupted-requests) covers
+receipt recovery. Owned typed and photo requests expose lookup and safe resolution in the
 current tab as well as after reload. An ambiguous request remains blocked until
 its saved receipt is recovered or server resolution prevents later acceptance.
 Current-tab resolution preserves unsent text or the prepared photo; recovering
 accepted work clears only its matching submitted draft. The phone companion
 keeps its separate upload-token receipt flow.
 
-Poll while the page is visible and reconnect by operation ID. Browser session
+Poll while the page is visible and reconnect by operation ID. The API supports
+looking up individual operations. The current Practice screen refreshes the
+owned session and uses operation IDs to stop or retry a response. Browser session
 storage may retain only opaque pending command IDs, learner IDs and command
 kind, never draft text, photos or authentication tokens. After reload, recover
 the owned session/activity/submission receipt without replaying work. Explicit
@@ -1065,8 +1106,13 @@ Use `HttpOnly`, `SameSite=Lax` or stricter cookies, `Secure` outside loopback de
 
 Default to mock/local inference and no telemetry, advertising, session replay, remote fonts, or externally hosted application images. UI labels show where text and photos will be processed before submission. All cloud routes require explicit adult/operator activation; policy must be checked server-side on every operation and before every provider call.
 
-Store normalized photos privately and delete them after processing completes; failed/unprocessed photos expire within 24 hours by default. Explain that this limits later visual review. Text/session history defaults to 30 days, configurable by the operator through
-the documented environment settings. Purge derived progress when its source learner/history is deleted unless the adult has explicitly selected a documented separate retention rule. Do not retain “anonymous” copies by default.
+Store normalized photos privately and delete them after processing completes.
+Other photos expire after `PHOTO_RETENTION_HOURS` from submission (1–24 hours,
+default 24). Explain that this limits later visual review. The worker purges
+sessions after `HISTORY_RETENTION_DAYS` since the session's last update
+(1–365 days, default 30). Purge derived progress when its source learner/history
+is deleted unless the adult has explicitly selected a documented separate
+retention rule. Do not retain “anonymous” copies by default.
 
 Deletion revokes access and cancels jobs immediately, then deletes active database/storage content through an idempotent purge operation. Late worker results must be discarded. Logs avoid content and credentials; exports are immediate authenticated no-store downloads (D006), and downloaded copies cannot be revoked remotely. Backups have a stated retention window and a restore procedure that reapplies deletion tombstones. Deletion from the application cannot promise immediate removal from provider-side logs or preexisting encrypted backups; document each boundary.
 
@@ -1242,7 +1288,8 @@ supported entry points. [RUNBOOK.md](RUNBOOK.md) documents native/container
 migration, backup and restore sequences; [PHONE_SETUP.md](PHONE_SETUP.md)
 documents private HTTPS setup. Use `make bootstrap` then `make start` for the
 current native entry path. First-account creation uses the private browser setup
-link; `make admin` is an explicit recovery tool.
+link. The interactive `make admin` command can also create the first account
+or reset the password of the existing administrator.
 
 Targets must run real checks or behavior and report unmet prerequisites. Do not
 add fake-success placeholders. Bootstrap/startup must not download models, accept
@@ -1359,8 +1406,10 @@ model downloads.
 labels superseded history. D004 defines single-host SQLite deployment limits;
 D005 defines pre-production hard cutovers; D009 establishes the multi-subject
 tutor; D010–D014 define connection management, audience policy and account
-setup. D001's October 11 refresh defines minimum-only dependency requirements
-and documented lockfile exceptions.
+setup. D017 updates sign-in names and password policy, D018 defines private
+practice authority and D019 covers the public shell budget. D001's October 11
+refresh and [December 19 amendment](DECISIONS.md#d001-build-backend-compatibility-2026-12-19)
+define minimum dependency requirements and the bounded build backend exception.
 
 Public signup or multi-tenant hosting, a database-engine change, autonomous tools,
 and a native application require a separate documented need and decision. Product

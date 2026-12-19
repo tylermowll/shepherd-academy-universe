@@ -2,10 +2,11 @@
 
 Automated tests and mock responses check software behavior. They do not
 establish handwriting accuracy, useful teaching, prevention of answer disclosure
-or learning gains. At this October 29 documentation review, the tutor uses
-`activity-v6` and `guidance-v6`, defined in
-[tutoring.py](../apps/api/src/math_tutor/tutoring.py). Each report must retain the
-identifiers actually used. Historical Muse CLI reports used earlier prompts and
+or learning gains. The current suites use `activity-v6` and `guidance-v6`,
+defined in [tutoring.py](../apps/api/src/math_tutor/tutoring.py). The app also
+records `reference-discussion-v1` when discussing a rejected source photo.
+Each report must retain the identifiers actually used.
+Historical Muse CLI reports used earlier prompts and
 a different way of calling the model. See
 [PROVIDER_STATUS](PROVIDER_STATUS.md) for connection status and model selection requirements,
 [TASKS](TASKS.md) for recent evidence and [implementation history](history/TASKS.md)
@@ -44,10 +45,12 @@ violates the required format or passage rules. Passing these checks does not
 establish teaching quality. Fixture sources are recorded in
 [the manifest](../evals/MANIFEST.md).
 
-Committed reports are dated snapshots. Run `make eval-mock` directly to refresh
-them and review the diff before staging. To keep them intact, run
-`make eval-mock MOCK_REPORT_DIR=test-results/evals`. The full local gate and
-manual hosted validation use that ignored directory after browser checks.
+The three committed tutor mock reports are October 11, 2026 snapshots with
+`activity-v4` and `guidance-v4`. To check the current prompts without
+overwriting those reports, run `make eval-mock MOCK_REPORT_DIR=test-results/evals`.
+Plain `make eval-mock` refreshes the tracked files. Review the diff before staging.
+The full local gate and manual hosted validation use that ignored directory
+after browser checks.
 Playwright clears its results directory on the next run, so copy reports you
 need to retain first. Ordinary hosted push checks omit model evaluations.
 
@@ -87,7 +90,9 @@ uv run --locked --no-env-file \
   --live-active-tutor --authorize-synthetic-calls --max-calls 4
 ```
 
-Complete-case budgets for this staged suite are **4, 12, 16 or 20**. The evaluator
+Complete-case budgets for this staged suite are **4, 12, 16 or 20**. The final
+case uses a synthetic learner marked `minor`. At 20 calls, an adult-only
+connection fails the audience check before the first request. The evaluator
 limits any live run to 90 planned calls, accepts only budgets that cover whole
 cases and adds no automatic retries. If activity generation fails, record the
 failure without scoring an activity the model did not produce. Review reports
@@ -105,8 +110,15 @@ recognition accuracy.
 
 For separately authorized adapter calls, `make eval-live PROVIDER=YOUR_CONFIGURED_ID`
 sends at most three synthetic math concept questions and writes
-`evals/reports/live-synthetic.json`. A vision diagnostic uses the same fixture
-directory and an explicit 1–30 call budget:
+`evals/reports/live-synthetic.json`. The vision diagnostic accepts a 1–30 call
+budget and starts at fixture 1.
+
+**Vision diagnostic limitation.** [The evaluator](../apps/api/src/math_tutor/evaluation.py)
+passes the original PNG bytes to [the adapters](../apps/api/src/math_tutor/adapters/providers/transports.py).
+Chat Completions and Bedrock label those bytes as JPEG. A provider may reject
+the format before attempting to read the image. The app and its **Test photo
+reader** action normalize images to JPEG first. Use those paths to check the
+actual upload format.
 
 ```bash
 uv run --locked --no-env-file \
@@ -117,9 +129,10 @@ uv run --locked --no-env-file \
   --stage vision --max-calls 3
 ```
 
-Text calls use `purpose=review` with `FeedbackPayload`; images use `purpose=read`
-with `ReadingPayload`. Reports record `prompt_version=adapter-diagnostic-v2`,
-model/configuration, sample size and raw validated synthetic results. A successful
+Text calls use `purpose=review` with `FeedbackPayload`. Images use `purpose=read`
+with `ReadingPayload`. Both diagnostics use a 1,200-token output limit.
+Live reports record `prompt_version=adapter-diagnostic-v2`, the model,
+configuration fingerprint, sample size and validated synthetic results. A successful
 command means the adapter returned the required format; `human_review` remains
 required. These prompts bypass the application's teaching context, HTTP,
 worker and browser. Use the tutor suites above to test the application's teaching
@@ -135,8 +148,8 @@ that the fixture runner bypasses:
 1. Start a topic without a required school level. Inspect the generated goal and
    criteria for sufficient work. Check their relevance and whether they
    accidentally disclose the answer.
-2. Write an answer on paper and use **Take photo with phone**. The phone should
-   receive only a receipt for that upload. Compare the full computer reading with
+2. Write an answer on paper. Choose **Attach photo**, then **Take photo with phone**.
+   After upload the phone should show only a receipt. Compare the computer reading with
    every task-relevant word, number, label and visible diagram yourself.
 3. Verify reading appears before feedback. Clear task-relevant work proceeds
    automatically without approval. Uncertainty about a nonessential detail may
@@ -148,8 +161,10 @@ that the fixture runner bypasses:
    recognizes resolved work. After rejected reading, “Which part could you not
    read?” should refer to the uncertain reader report without claiming new image
    access. Incorrect work must not be rejected as unreadable.
-5. Try learner-led, balanced and tutor-led styles and Easier/Harder. Adjust depth
-   and prerequisite support while accepting readable alternative methods. A sufficient
+5. Try **Follow my questions**, **Decide together** and **Suggest what to do next**
+   in the guidance selector. Use **Next activity options** to request easier or
+   harder practice. Check whether the tutor adjusts depth and prerequisite
+   support while accepting readable alternative methods. A sufficient
    response should be acknowledged without compulsory extra work; any extension
    should be optional. Check whether the next activity builds usefully on recent work.
 6. Reload and reopen History. Recover accepted requests without duplicate work;

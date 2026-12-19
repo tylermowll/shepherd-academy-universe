@@ -29,10 +29,12 @@ results.
 
 ## Account administration
 
-Management → Users selects an account for administration; **Manage account**
-does not sign in as that learner. Inspect destructive actions and their copy
-without affecting real accounts. Exercise mutations only in an authorized,
-disposable synthetic fixture environment.
+Management → Users → **Manage account** selects a record for administration.
+Use a separate learner sign-in to study. Check the distinction between
+administrator export and learner-only access to private practice, including
+History. [D018](../../../../docs/DECISIONS.md#d018--learner-authority-for-private-practice-2026-12-19)
+and the [API ownership tests](../../../../apps/api/tests/integration/test_practice_authorization.py)
+document this boundary. Exercise mutations only with disposable synthetic accounts.
 
 | Role and journey                      | Important states and checks                                                                                                                                                                                                                                                               | Source                                                                                                               | Existing coverage                                                                                                                                                                                                                                         |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -48,6 +50,11 @@ Follow both Settings sections, **Models** and **Data & privacy**. Saving, testin
 actions. A review does not authorize provider requests, paid inference, policy
 changes or access to private configuration. Use source, synthetic fixtures and
 existing fake-provider tests unless the maintainer explicitly authorizes more.
+
+The December 19, 2026 source review checked [API access](../../../../apps/api/src/math_tutor/api/access.py)
+and [model selection](../../../../apps/api/src/math_tutor/api/providers.py).
+When both roles use a single edited connection, check which roles can actually
+process work after one activation. An unchanged role selection can regain access.
 
 | Role and journey                 | Important states and checks                                                                                                                                                                                                                                                                                      | Source                                                                                                                         | Existing coverage                                                                                                                                                                                                                                         |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -92,10 +99,9 @@ existing fake-provider tests unless the maintainer explicitly authorizes more.
   an implemented dashboard, learner-disable action, research entry point or
   evaluation runner from a specification label. Confirm source/task status
   before adding such a journey to the implemented inventory.
-- **Existing follow-ups:** [ACCEPTANCE](../../../../docs/ACCEPTANCE.md) records
-  limited History pagination and the backend administrator-authorship question
-  despite learner-only practice UI. Carry their existing evidence forward; do
-  not label them newly observed browser findings.
+- **Existing follow-ups** in [ACCEPTANCE](../../../../docs/ACCEPTANCE.md)
+  include the History limit and long conversations. Distinguish prior evidence
+  from new browser observations.
 - **Separate acceptance evidence:** physical iPhone Safari/Android Chrome,
   camera/HEIC, installed PWA/background behavior, manual accessibility, actual
   tutoring quality and host recovery remain distinct checks. Chromium

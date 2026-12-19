@@ -17,8 +17,13 @@ full checks. Later changes include the
 and [December 19 toolchain and workflow update](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19).
 [T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19)
 enforces learner-only practice and reduces the initial download and public
-cache. Publishing these changes leaves the private deployment and its dated
-evidence intact.
+cache. Local validation and [automatic source checks](TASKS.md#hosted-verification)
+passed for this change. The T84 deployment predates it.
+
+Review the [known implementation gaps](ACCEPTANCE.md#known-implementation-gaps)
+before changing a shared model connection or interpreting a standalone
+vision diagnostic. A single activation can re-enable both roles on an edited
+connection. The diagnostic can send PNG bytes labeled as JPEG.
 
 Continue the [release acceptance checklist](ACCEPTANCE.md#items-requiring-the-maintainer):
 review real tutoring through the actual app/worker, use physical phones and
@@ -34,6 +39,7 @@ optional.
 | Need                                                    | Document                                   |
 | ------------------------------------------------------- | ------------------------------------------ |
 | Setup, learner workflow and developer commands          | [README](../README.md)                     |
+| Diagrams of learner, administrator and server workflows | [App flows](FLOWS.md)                      |
 | Requirements and architecture                           | [SPECIFICATION](SPECIFICATION.md)          |
 | Migrations, account recovery, backups and deployment    | [RUNBOOK](RUNBOOK.md)                      |
 | Private HTTPS and phone uploads                         | [PHONE_SETUP](PHONE_SETUP.md)              |

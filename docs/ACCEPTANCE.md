@@ -6,27 +6,26 @@ separate evidence. This checklist does not claim production readiness.
 
 ## Current checkpoint
 
-The latest recorded application release is the October 29 learning workbench
-from [T83](TASKS.md#t83--redesign-the-active-learning-experience-2026-10-29),
-published and privately deployed in
-[T84](TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29).
-The learner workspace keeps the task/source readable beside conversation,
-preserves photo-reading order and recovery, and shows a saved-work recap on finish.
-The earlier adaptive setup, model activation and account corrections remain part
-of that application. Their original results are dated history in TASKS.
+**Source.** [T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19)
+requires the owning learner for private practice and loads workspaces, math
+and QR code generation on demand. Its local release checks passed, including
+474 integration cases and 160 Chromium cases across desktop and mobile
+emulation. [Automatic checks for `e99caaf`](https://github.com/tylermowll/shepherd-academy-universe/actions/runs/50510758433)
+passed the source checks, SQLite probe and audits. The hosted full validation
+and package jobs were skipped. [T90's image checks](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19)
+predate these application changes.
 
-T84 records deployment of application source `051e4e0` at schema
+**Deployment.** The last recorded private deployment was the October 29
+[T83 learning workbench](TASKS.md#t83--redesign-the-active-learning-experience-2026-10-29).
+[T84](TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
+records deployment of application source `051e4e0` at schema
 `0021_published_library`, preserving all 868 public texts and retained accounts,
 work and model selections. Its exact candidate passed container smoke, a
 HIGH/CRITICAL image scan including unfixed findings, SBOM generation, encrypted
 WAL-aware backup/isolated restore, private HTTPS, worker and exact served-asset
 checks. This is the last recorded observation, not a new inspection of the host.
 
-Subsequent CI, dependency and documentation updates have their own scope.
-See [T90](TASKS.md#t90--reconcile-main-refresh-toolchains-and-update-agent-workflows-2026-12-19)
-for the toolchain, fixture and package checks. [T91](TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19)
-records the subsequent authorization and loading changes. Deployment receipts
-from T84 cover only that earlier image.
+### October release and validation history
 
 | Evidence                                                                                                               | Recorded result                                                                                                                                                                                                 | Limits                                                                                                                                                                                            |
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,7 +52,7 @@ test coverage; it does not report a new test run.
 | Full photo reading precedes feedback; clear work continues automatically; uncertainty that prevents useful feedback receives specific advice and remains labeled uncertain in conversation | `apps/api/tests/unit/test_images.py`; tutoring integration tests; `tests/smoke/phone-navigation.spec.ts`                                                                                                   |
 | Duplicate requests, lost acknowledgments and current-tab/reload recovery preserve work; resolving an absent request blocks delayed acceptance                                              | `apps/api/tests/integration/test_request_recovery.py`; `tests/smoke/request-recovery.spec.ts`                                                                                                              |
 | Browser-first owner setup, separate learner sign-ins, revocation and cross-account isolation                                                                                               | `apps/api/tests/integration/test_browser_setup.py`, `test_owner_setup.py`, `test_auth_sessions.py`; `tests/smoke/setup.spec.ts`, `accounts.spec.ts`                                                        |
-| Only the owner can use private practice. Check role, ownership, phone issuer, revocation during decoding, duplicate uploads and rollback.                                                  | `apps/api/tests/integration/test_practice_authorization.py`, `test_photo_concurrency.py`, `test_reading.py`, `test_workflows.py`                                                                           |
+| Private practice requires the owning learner. Check phone delegation, revocation during decoding, duplicate uploads and rollback.                                                          | `apps/api/tests/integration/test_practice_authorization.py`, `test_photo_concurrency.py`, `test_reading.py`, `test_workflows.py`                                                                           |
 | Public shell budget, role-specific requests, deferred math, load failures and update guards during recovery                                                                                | `scripts/build-pwa.mjs`, `tests/smoke/bootstrap.spec.ts`, `phone-navigation.spec.ts`, `request-recovery.spec.ts`                                                                                           |
 | Rejected reference-photo discussion stays uncertain; retries reflect current activity/version; age-group corrections preserve history and stop pending work                                | `apps/api/tests/integration/test_tutoring.py`, `test_workflows.py`, `test_learner_accounts.py`; `apps/web/tests/Tutor.test.tsx`, `LearnerAccounts.test.tsx`                                                |
 | Saved learning intent guides tutoring; one adaptive form preserves drafts and submits the initial activity atomically; session completion shows saved work                                 | `apps/api/tests/integration/test_learning_intents.py`; `apps/web/tests/Tutor.test.tsx`, `Reading.test.tsx`; `tests/smoke/practice-start.spec.ts`, `tutor.spec.ts`, `reading.spec.ts`, `navigation.spec.ts` |
@@ -75,11 +74,25 @@ Mock results and historical Muse CLI samples do not establish teaching quality
 or verify the installed HTTP/browser/worker path. Use
 [TUTOR_EVALUATION](TUTOR_EVALUATION.md) for fixture commands and live review procedures.
 
-Known limits: request receipts are stored per tab and may be lost when it
-closes; the phone companion has a separate token workflow; unusual sequences of
-Unicode combining marks or zero-width joiners can split across section
-boundaries without losing characters; model prior knowledge can reveal future
-events despite exclusion from supplied context.
+The browser stores only the request ID, learner ID and request kind for
+recovery in that tab. Closing it can lose the reference to a saved request.
+The phone companion uses a separate token. Unusual sequences of Unicode
+combining marks or zero-width joiners can split across section boundaries
+without losing characters. A model may know future events even when the
+app excludes them from the supplied context.
+
+## Known implementation gaps
+
+- **Shared model approval.** [Section 3](SPECIFICATION.md#primary-screens)
+  requires separate approval for the tutor and photo reader. When both roles
+  already use the same edited connection, retesting both and reactivating
+  only one can enable both. Verify a fix by repeating that sequence in each
+  direction and checking that the other role stays blocked until approved.
+  See [editing a selected connection](PROVIDER_STATUS.md#editing-a-selected-connection).
+- **Vision diagnostic.** The [standalone adapter diagnostic](TUTOR_EVALUATION.md#adapter-diagnostic)
+  sends PNG fixtures labeled as JPEG to Chat Completions and Bedrock.
+  Check the actual JPEG upload path through the app and worker when assessing
+  handwriting. A diagnostic rejection alone cannot establish a reading failure.
 
 ## Items requiring the maintainer
 

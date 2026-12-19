@@ -8,17 +8,22 @@ activity catalog.
 
 The app shows what it read from a photo before giving feedback. If enough of the
 work is readable, feedback follows automatically. Otherwise, the app explains
-what needs a clearer photo or clarification. Uploaded or pasted assignments help
-the tutor choose concepts and create different practice; it does not complete
-the assignment.
+what needs a clearer photo or clarification. The tutor is instructed to use
+assignments as references for different practice and to withhold the original
+answers. [Automated checks](docs/ACCEPTANCE.md#functionalsecurity-mapping)
+catch some violations, but a model can still reveal an answer.
+
+See the [app flow diagrams](docs/FLOWS.md) for first-time setup, learning,
+phone uploads, model selection and recovery.
 
 ## Current status
 
 The current application includes the learning workbench, published-text library,
 account and model management, and private-host operation. The last recorded
 private deployment is [T84](docs/TASKS.md#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29),
-on October 29, 2026. Later source, dependency and documentation changes have their
-own evidence; a push does not update the running installation.
+on October 29, 2026. The learner-only practice API and smaller initial download
+described here arrived later in [T91](docs/TASKS.md#t91--learner-authorization-and-frontend-performance-2026-12-19).
+The October deployment record covers the earlier version.
 
 Live teaching quality, real phones, assistive technology and complete operational
 recovery remain separate [acceptance checks](docs/ACCEPTANCE.md). Passing
@@ -65,12 +70,13 @@ database and starts the UI, API and worker at <http://127.0.0.1:8000> by default
 Existing settings, accounts and data are preserved. Use
 [the container runbook](docs/RUNBOOK.md#container-package) for Docker installation.
 
-On first run, open the private setup link printed in the terminal and create the
-administrator account in the browser. Open the link within 30 minutes; that
-browser then has eight hours to finish setup, including across refreshes and app
-restarts. Unsent passwords clear on reload. `make start` renews an expired link
-when no administrator exists; it does not reset an existing account. Keep setup
-links private.
+On first run, open the private, single-use link printed in the terminal within
+30 minutes. That browser then has eight hours to create the administrator
+account. Keep the setup cookie, app address and `SESSION_SECRET` unchanged to
+finish across refreshes or restarts. Unsent passwords clear on reload. If the
+link expires before use, restart the native app with `make start` or run
+`make start` again for the running Docker app. Setup closes once the
+administrator account exists.
 
 Administrator and learner passwords require **3–256 characters** on both HTTP
 and HTTPS. Uppercase letters and symbols are optional. Existing passwords work
@@ -93,14 +99,19 @@ Sign in as administrator and open **Settings**:
 1. **Models:** save the exact model, endpoint, capabilities and key if needed.
 2. **Data & privacy:** choose whether cloud processing is allowed and whether
    children use the app. A local connection never switches to cloud automatically.
-3. Return to the connection in **Models** and authorize its tutor and photo-reader
-   tests. The tutor test checks activity creation and feedback in two requests;
-   the photo-reader test checks one image-reading response. These calls may incur
-   provider charges.
-4. Choose **Use as tutor** or **Use as photo reader** on the tested connection
-   and authorize its processing location. The current-model summary confirms
-   which connection each role actually uses. Saving or testing a connection does
-   not activate it. Each role changes independently; a stale selection is rejected.
+3. In **Models**, authorize a test for each role the connection will serve.
+   The tutor test checks activity creation and feedback in up to two requests.
+   The photo-reader test checks one image-reading response and requires image
+   support. Tests for real models expire after seven days and may incur charges.
+4. Review the processing location and check the authorization box. Choose
+   **Use as tutor** or **Use as photo reader** on the tested connection.
+   Check both selections in **Current models**. If someone changed the
+   selection for that role, refresh the status before trying again.
+
+**Shared connections need extra care.** If you edit a connection already
+selected for both roles and retest both, activating one role can re-enable
+the other. Use separate connections when the roles need independent approval.
+See [editing a selected connection](docs/PROVIDER_STATUS.md#editing-a-selected-connection).
 
 The default mock supplies labeled sample responses and cannot provide real
 teaching or general handwriting recognition. An unavailable model produces a
@@ -121,8 +132,8 @@ the administrator account to change its password using the current password
 and a confirmed new password. Changing it signs out other administrator browsers
 and keeps this browser signed in.
 Administrators can correct an existing learner's age group without losing saved
-work. Changing it stops pending requests so the updated provider restrictions
-apply before more work is processed.
+work. A change cancels pending jobs and blocks late results. It cannot recall
+work a provider has already received.
 Administrators who also study create a separate learner account. Administrator
 pages manage accounts, connections, exports, revocation and deletion; learner
 pages show **Practice**, **History** and **Help**.
@@ -146,6 +157,21 @@ browser's account and clears unsent drafts from the previous account.
 
 ## Practice and reading
 
+```mermaid
+flowchart LR
+    accTitle: Learning at your own pace
+    accDescr: Start a session, work on the current activity and return to it after guidance. You can choose another activity or finish whenever ready.
+    Start["Choose a goal and topic"] --> Task["Current activity"]
+    Task -->|Work or question| Help["Tutor guidance"]
+    Help -->|Revise| Task
+    Task --> Next["Next activity"]
+    Task -->|Finish session| Recap["Recap"]
+```
+
+You decide when to move on. See [the practice loop](docs/FLOWS.md#practice-and-history),
+[reading choices](docs/FLOWS.md#reading-and-discussion) and
+[what happens to a photo](docs/FLOWS.md#photo-processing).
+
 As a learner, choose what you would like help with: understand a topic, practice
 a skill, read and discuss a text, work on writing, review for a test, learn from
 homework, or describe something else. Enter what you are working on; the same
@@ -154,10 +180,11 @@ form shows relevant material choices. Start with the defaults, or open
 guidance** for other goals. For published texts, these optional settings appear
 after you select a text and review its preview. Your choices are preserved if
 you remove or change the selection. **Question challenge** applies to reading;
-**Activity challenge** applies to other goals. Challenge defaults to **Apply and explain**, with
-**Start with the basics** and **Stretch my thinking** as alternatives; guidance
-defaults to balanced. **Tutor starting level (optional)** can target a reading
-grade band, a math grade/course, or another course you describe. It guides
+**Activity challenge** applies to other goals. Challenge defaults to **Apply
+and explain**, with **Start with the basics** and **Stretch my thinking** as
+alternatives. Guidance defaults to **Decide together**. **Tutor starting level
+(optional)** can target a reading grade band, a math grade or course, or
+another course you describe. It guides
 explanations, examples and later activities; it is not an assessment of your
 ability. It remains unset until you choose it. Change or clear it in Session
 settings. Text length, challenge and tutor starting level are separate
@@ -175,10 +202,13 @@ you discard an unsent response before moving on.
 At the bottom of the workspace, **Next activity** continues directly;
 **Next activity options** offers an easier or harder activity. **Finish session**
 opens a recap of saved work and the latest tutor guidance. Students choose when
-to move on or finish; no passing grade is required. Session recaps stay available
-in **History**. The recap is a record of the session, not a grade or mastery
-assessment. Activity difficulty and how much the tutor takes the lead are separate
-controls.
+to move on or finish without a passing grade.
+
+**History** lists the 100 most recently started sessions
+still on file. Choose **Review session** for a finished session. You can open
+older retained sessions with their saved links or ask the administrator for
+an export. The recap records saved work without assigning a grade or mastery
+score.
 
 Activities show their learning goal and what a complete response should include.
 Feedback separates what went well, the tutor's guidance and what to try next,
@@ -188,9 +218,10 @@ When suggesting practice, the tutor considers whether the learner worked
 independently or received help. These AI observations can be wrong; they are
 guidance, not verified grades or mastery scores.
 
-For reading or study in any subject, paste material, photograph a passage, ask
-the tutor to write one, or choose **Choose a published text**. The published
-library stores reviewed Project Gutenberg stories, poems, essays and book
+To start with a passage in any subject, select **Read and discuss a text**.
+Paste material, photograph a passage, ask the tutor to write one, or select
+**Choose a published text**. The published library stores reviewed Project
+Gutenberg stories, poems, essays and book
 chapters/excerpts on this app's server. Search titles, authors and text, then
 filter by category, word count or **Text reading level (estimate)**. This filter
 describes text complexity and does not set the tutor's starting level. Select **Use this
@@ -201,10 +232,11 @@ or whether a text is suitable for every reader.
 
 Local library searches and selections make no Internet or model request. They
 work while the app server is reachable, even without Internet access. Tutoring
-still needs the selected AI connection. **NASA news** is a separate, explicit
-Internet source offering up to five recent passages; it sends no learner work
+still needs the selected AI connection. **Live NASA news** is a separate
+Internet source offering up to five recent passages. It sends no learner work
 to NASA. The app does not fetch arbitrary learner-supplied URLs or retrieve a
-book from its title.
+book from its title. Local and NASA previews expire after one hour. If your
+preview expires, select the library text again or reload the news feed.
 
 The [packaged manifest](apps/api/src/math_tutor/data/published/manifest.json)
 records the collection and its checksums;
@@ -247,12 +279,17 @@ select **Apply reading pace**; the saved source remains available. Select up to
 1,500 characters in a passage to stage an editable help request. Send or clear
 an existing conversation draft first.
 
-Photos accept JPG, PNG, WebP, HEIC or HEIF up to **8 MiB**, including drag and drop.
-The server resizes them when needed, converts them to JPEG and removes metadata.
-Keep the phone QR link private. Anyone with the unused link can see the current
-activity text and send one photo without signing in. The page explains where
-the photo and extracted text will be processed. After upload the phone shows
-a receipt and the computer shows the reading and feedback. If a photo reading
+Upload or drop one still JPG, PNG, WebP, HEIC or HEIF image up to **8 MiB**
+and **25 million pixels**. The server resizes it to fit within 2,048 × 2,048
+pixels, removes metadata and converts it to JPEG for preview. The model
+receives the image only after submission. If the preview fails, try
+a lower camera resolution or crop the original before uploading.
+Keep the phone QR link private. For up to two hours, anyone with a valid unused
+link can see the current activity text and send one photo without signing in.
+Signing out of the browser that created the link ends access. The page explains
+where the photo and extracted text will be processed. After upload the phone
+shows a receipt. The computer shows the reading followed by feedback on your
+work or a new activity based on the reference material. If a photo reading
 is rejected, the tutor can still discuss that report, clearly marked as uncertain.
 For a reference photo, ask what needs clarification, retake the photo, or edit
 the uncertain reading as text and use the corrected material to create practice.
@@ -275,15 +312,30 @@ after sign-in. Formulas and QR codes load their renderers on demand. If a
 workspace fails to load, check the connection and reload when it is safe to
 discard unsaved forms. Tutoring and saved work require the server.
 
-By default, the server keeps history for 30 days after a session's last
-update. The worker deletes processed photos and expires failed or unprocessed
-photos within 24 hours.
+By default, the worker removes sessions 30 days after their last update.
+It deletes photos after successful processing. Failed or unprocessed photos
+expire after 24 hours by default, even if file cleanup is delayed. The photo
+reading stays in the session history.
 Model-call records store status, timing and available token counts without
 raw prompts, images, responses or keys. See the [specification](docs/SPECIFICATION.md) for
 architecture and data boundaries.
 
 Run one API process and one worker on the same computer, with a database on its
-local disk. Provider keys and exact-check answer keys stay on the backend. Models have no autonomous
+local disk. During practice, the browser checks for updates through the API.
+
+```mermaid
+flowchart LR
+    accTitle: How a practice request reaches a model
+    accDescr: The browser talks to FastAPI. The API and worker share SQLite jobs and results. Only the worker calls models for learner practice.
+    Browser["Browser"] <--> API["FastAPI"]
+    API <--> DB[("SQLite")]
+    DB <--> Worker["Worker"]
+    Worker <--> Model["Selected model"]
+```
+
+The [system diagram](docs/FLOWS.md#system-architecture) also shows private
+photo storage, administrator tests and the optional news feed.
+Provider keys and exact-check answer keys stay on the backend. Models have no autonomous
 external tools or authority to change permissions, verified verdicts or workflow
 state. Jobs survive restarts, and repeated requests produce one visible result.
 A crash after a provider response can require another billed call, subject to
@@ -309,6 +361,7 @@ The [Makefile](Makefile) is authoritative.
 | `make contracts` / `make contracts-check`                                | Regenerate API definitions and TypeScript types, or check that they match the source                                                 |
 | `make format`, `make lint`, `make typecheck`                             | Focused developer checks                                                                                                             |
 | `make start`, `make dev`, `make serve`, `make worker`                    | Start with saved settings, start on this computer only, use a configured HTTPS gateway, or run the worker alone                      |
+| `make setup`, `make db`, `make admin`                                    | Create a missing native settings file, check SQLite settings, or create or reset the administrator from a trusted terminal           |
 | `make migrate`                                                           | Upgrade an existing database after stopping the API and worker                                                                       |
 | `make library-import`                                                    | Verify and import the packaged public-text collection into local SQLite; no network or inference                                     |
 | `make down`                                                              | Stop Compose while retaining data; native processes use Ctrl+C                                                                       |
@@ -318,7 +371,11 @@ The [Makefile](Makefile) is authoritative.
 On the `make demo` learner sign-in screen, choose **Orbit** or **Delta**.
 For **Administrator sign-in**, choose **demo**. All three use the public
 synthetic password `synthetic-demo-password-only`. The demo blocks tutoring
-and personal uploads.
+and personal uploads. For most previews, use `make demo` on its own.
+`make seed-demo` writes these accounts to an empty, migrated database and
+requires an explicitly exported `DATABASE_URL` and `APP_MODE=demo`. It does
+not load the private `.env` file.
+
 Install the test browser with `pnpm exec playwright install --with-deps chromium`,
 or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to installed Chrome. Mobile emulation
 does not verify Safari or Chrome on a real phone.

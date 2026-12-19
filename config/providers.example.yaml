@@ -1,4 +1,6 @@
-# Copy to private config/providers.yaml; never commit operator settings or keys.
+# Optional file setup. Point PROVIDER_CONFIG at the private copy in both the API
+# and worker. Saved role selections override routes below. See docs/PROVIDER_STATUS.md.
+# Never commit operator settings or keys.
 # Choose exact installed/approved model IDs, fill eligibility_record, then enable.
 schema_version: 1
 routes:

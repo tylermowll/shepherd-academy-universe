@@ -1,14 +1,17 @@
 # The Necklace reading rehearsal
 
-Choose **Read and discuss a text**, then **Paste a text** in Practice and use
-[the paste-ready excerpt](the-necklace-excerpt.txt). The excerpt contains 5,347
-characters plus a trailing newline, within the 50,000-character supplied-text limit.
-Choose a topic such as “Reading comprehension:
-The Necklace — character, evidence, and irony” and start a session. The app
-generates a question. Choose **Read in sections** for guided practice or **Use the
-whole text** if you have already read it. **Next activity**, **Easier next activity**,
-and **Harder next activity** reuse the current section; **Previous section** and
-**Next section** move through the saved text independently of question difficulty.
+Sign in as a learner and open **Practice**. Choose **Read and discuss a text**,
+enter a topic such as “Character, evidence and irony in The Necklace,” then use
+**Paste a text** with [the excerpt](the-necklace-excerpt.txt). It contains
+5,347 characters plus a trailing newline, within the 50,000-character limit.
+
+Open **Adjust questions and guidance** to choose **Read in sections** for
+guided practice or **Use the whole text** if you have already read it.
+Choose **Start learning** to generate a question. In guided mode,
+**Next activity** and the easier or harder choices under **Next activity options**
+reuse the current section. **Previous section** and **Next section** move
+through the saved text independently of question difficulty. To change modes
+during practice, open **Reading pace** and choose **Apply reading pace**.
 
 This is a continuous excerpt from Guy de Maupassant's _The Necklace_, beginning
 “At the end of a week they had lost all hope” and ending with Mme. Forestier's

@@ -6,6 +6,111 @@ This file owns the current work queue and completion evidence. The
 dependency refresh. Superseded workflows in that archive are historical evidence.
 A task is complete only after its requirements and exit checks pass.
 
+## Current checkpoint
+
+- [T91](#t91--learner-authorization-and-frontend-performance-2026-12-19)
+  requires the owning learner for private practice and reduces the initial
+  download. Its local verification and [automatic source checks](#hosted-verification)
+  passed. The last recorded private deployment remains
+  [T84](#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
+  at schema `0021_published_library`.
+- [ACCEPTANCE](ACCEPTANCE.md#known-implementation-gaps) tracks the shared
+  model approval and standalone vision diagnostic issues found in T92, along
+  with outstanding model, device, accessibility and recovery checks.
+
+## T93 — Illustrate the app workflows (2026-12-19)
+
+Added 12 Mermaid diagrams to [App flows](FLOWS.md) and two overviews to
+`README.md`. Updated `docs/SPECIFICATION.md` to connect the architecture and
+submission rules to the diagrams. Linked the guide from `docs/HANDOFF.md`,
+`docs/PHONE_SETUP.md`, `docs/PROVIDER_STATUS.md` and `docs/RUNBOOK.md`.
+
+Checked the paths against the current UI, API, worker, retention and restore
+code, the tests and SPECIFICATION sections 1–5, 7, 9–12 and 17. The diagrams
+describe the source at `e99caaf` in private mode. They include the known
+shared-connection approval issue and distinguish a missing receipt from a
+failed job, a rejected reading and an interrupted phone upload.
+
+- Rendered all 14 diagrams with Mermaid 11.12.2 in offline Chrome using
+  light and dark themes. Checked unique accessible titles and descriptions,
+  measured labels for clipping and inspected the layouts. Shortened crowded
+  branches and matched the controls to their UI labels. Chrome needed local
+  socket access after its sandboxed launch failed.
+- Checked the contents and return links, page boundaries and diagram sizes
+  in a temporary print layout. The local PDF has 13 pages and 30 links.
+  The editable sources are Markdown. No renderer dependency was added.
+- Included the new guide in Git's file list for `make docs-check`. The
+  sandbox required local access to the read-only index. Corrected Prettier
+  table spacing in FLOWS and SPECIFICATION. Documentation checks, formatting,
+  file hooks on the changed guides, `make secret-check` and `git diff --check`
+  passed.
+
+The diagram review used local rendering and source inspection. It did not
+include a hosted rendering check, live inference or physical device testing.
+The maintainer subsequently requested publication of T92 and T93 together
+on `main`. The printable PDF remains a local preview. Deployment is separate.
+
+## T92 — Review and correct current documentation (2026-12-19)
+
+Reviewed current guidance against application source `e99caaf`, the tracked
+contracts, fixtures, release receipts and CI configuration. Scope covers
+SPECIFICATION sections 2–8, 10–17 and 19. Kept dated test reports,
+archived tasks, product requirements and runtime behavior intact.
+
+- Updated `README.md`, `.env.example`, `config/providers.example.yaml`,
+  `docs/RUNBOOK.md` and `docs/PHONE_SETUP.md` for startup, account and
+  model setup, reading, phone access, retention, recovery and hosting.
+- Updated `docs/SPECIFICATION.md`, `docs/DECISIONS.md` and
+  `docs/THREAT_MODEL.md` for service boundaries, API behavior, reading and math
+  limits, authorization and superseded decisions. Rechecked the workflow map
+  in `.agents/skills/ui-ux-review/references/workflows.md` against
+  `api/access.py`, `api/providers.py` and their integration tests on December 19.
+- Updated `docs/PROVIDER_STATUS.md`, `docs/TUTOR_EVALUATION.md`,
+  `evals/MANIFEST.md` and `evals/fixtures/the-necklace-README.md` for
+  connection approvals, prompt versions, diagnostic limits and current controls.
+- Reconciled `docs/ACCEPTANCE.md`, `docs/HANDOFF.md`, `docs/UI_UX_REVIEW.md`
+  and this file with T91 and the two [implementation gaps](ACCEPTANCE.md#known-implementation-gaps).
+  Checked the GitHub push run and job results for `e99caaf` without triggering a run.
+
+### Documentation review checks
+
+Used clean environments with inherited operator and provider settings excluded,
+temporary locations for synthetic data and reports, and the installed tools.
+
+- `make toolchain-check` reported Node 26.13.0 and pnpm 12.16.1. Compared
+  manifests, both pnpm lock documents, the Python lock, CI and Docker pins.
+  Python 3.15.3 loaded SQLite 3.55.0. Offline checks verified the Alembic
+  head, 46 OpenAPI paths, the public provider example, Compose services,
+  21 source hashes and 868 library records. Verified a synthetic encrypted
+  backup and restore without photos.
+- Focused `.venv/bin/python -m pytest -p no:cacheprovider -q` runs passed
+  107 selected setup, container, image, phone, retention and recovery tests
+  and 83 setup, ownership, history, image and reading tests. Comparing the
+  two `pytest --collect-only` lists gave 133 distinct cases (46 unit and
+  87 integration). Sandboxed runs stalled in asynchronous tests or could
+  not spawn pnpm. Reruns with local process access passed.
+- One additional disposable pytest case reproduced the shared approval issue
+  through the API. After editing a shared connection and retesting both roles,
+  both features were unavailable. Reactivating only the tutor enabled both.
+  An independent handler check gave the same result. An offline request capture
+  confirmed PNG bytes labeled JPEG in the standalone vision diagnostic.
+- `make eval-mock` with a temporary `MOCK_REPORT_DIR` passed 33 exact
+  cases, 30 mock vision entries and 36 reading, 36 teaching and 20 adversarial
+  stages. `python -m math_tutor.reading_evaluation` also passed all nine mock
+  stages for `reading-necklace-v1.json`. Tracked snapshots stayed unchanged.
+- `make docs-check` passed for 31 Markdown files and 468 local links.
+  A separate check matched 44 distinct Make targets in current guides and
+  instructions. `quick_validate.py` passed for the UI/UX skill. Prettier
+  flagged table spacing in README, ACCEPTANCE and the fixture manifest.
+  Corrected it and checked the edited guides and this entry. `git diff --check`
+  and `make secret-check` passed. The newline hook needed write access to the
+  sandbox's read-only `.agents` mount. `make hooks-files-check` passed with
+  local access.
+
+The review excluded a full application or image release run, live inference,
+private host access, physical device checks, model downloads, provisioning
+and deployment.
+
 ## T91 — Learner authorization and frontend performance (2026-12-19)
 
 The maintainer requested both T90 follow-ups, local verification, publication
@@ -133,10 +238,10 @@ with independent virtual environments and verified the body sizes.
 
 ### Hosted verification
 
-The automatic [Project checks](https://github.com/tylermowll/shepherd-academy-universe/actions/workflows/ci.yml)
-run for the published commit records source checks, SQLite settings and audits
-separately. Full browser and mock results above are local. No manual hosted
-validation or package job was requested.
+The [automatic push run for `e99caaf`](https://github.com/tylermowll/shepherd-academy-universe/actions/runs/50510758433)
+passed file checks, `make check`, the SQLite probe and both dependency audits.
+GitHub skipped the opt-in full validation and package jobs. The browser and
+mock results above are local.
 
 No deployment, private-data access, model download or live inference.
 Physical devices, assistive technology, live teaching quality and release
@@ -812,11 +917,10 @@ establish teaching quality. Physical phones/cameras, Safari, screen readers and
 actual browser zoom remain untested; Chromium mobile emulation and root-font
 resizing do not establish those behaviors or WCAG conformance.
 
-## Current checkpoint
+## Deployment history through October 29, 2026
 
-T91 enforces learner authority for private practice and reduces initial web
-downloads after T90's toolchain and workflow refresh. T84 remains the last
-recorded private deployment.
+These notes describe each release at the time it was recorded. For current
+source and remaining work, see the [current checkpoint](#current-checkpoint).
 
 T85 makes expensive validation local-first: automatic GitHub runs keep the source
 gate and audits, while integration/browser/evaluation and packaging require an
@@ -896,12 +1000,12 @@ are below; the [current review](UI_UX_REVIEW.md) lists the corrected behavior an
 remaining acceptance work. Earlier task sections preserve dated evidence, not
 additional supported implementations.
 
-The private installation now uses T84 image
+At the October 29 cutover, the private installation used T84 image
 `sha256:7d49ef6073a7f6bdaedd84a047b9ad60f4154a81e614f89dcb08373af8fa839c`,
 built from published application source `051e4e05957d0ed97d3498661d840007f9bb4a11`.
-All 66 served public assets match the tested build. T84 preserves schema
+All 66 served public assets matched the tested build. T84 preserved schema
 `0021_published_library` and the exact 868-text corpus installed by T77. The API and
-worker are ready with zero restarts, and saved model selections match the fresh
+worker were ready with zero restarts, and saved model selections matched the fresh
 stopped-writer backup. Private schema, accounts and retained work were preserved;
 no reset or inference was run on retained storage. Live teaching quality remains
 unverified.
