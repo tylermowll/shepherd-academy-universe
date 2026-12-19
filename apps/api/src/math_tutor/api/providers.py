@@ -63,6 +63,11 @@ class ProbeResultPublic(BaseModel):
     created_at: datetime
 
 
+class RoleApprovalsRequired(BaseModel):
+    tutor: bool
+    vision: bool
+
+
 class ProviderPublic(BaseModel):
     id: str
     adapter: str
@@ -82,7 +87,7 @@ class ProviderPublic(BaseModel):
     configured_output_limit: int = DEFAULT_TUTOR_OUTPUT_LIMIT
     reasoning_effort: ReasoningEffort = "default"
     structured_output_mode: Literal["native", "json_prompt"] = "native"
-    requires_approval: bool = False
+    requires_approval: RoleApprovalsRequired
     recent_tests: list[ProbeResultPublic] = Field(default_factory=list)
 
 
@@ -153,7 +158,9 @@ def providers(db: Database, actor: Adult) -> ProvidersPublic:
                 configured_output_limit=p.capabilities.configured_output_limit,
                 reasoning_effort=p.capabilities.reasoning_effort,
                 structured_output_mode=p.capabilities.structured_output_mode,
-                requires_approval=p.requires_approval,
+                requires_approval=RoleApprovalsRequired(
+                    tutor=p.needs_approval("tutor"), vision=p.needs_approval("vision")
+                ),
                 recent_tests=[
                     ProbeResultPublic.model_validate(result, from_attributes=True)
                     for result in db.scalars(
@@ -195,9 +202,10 @@ def select_role(
         )
     connection = db.get(ProviderConnection, name)
     if connection is not None:
+        other: Literal["tutor", "vision"] = "vision" if stage == "tutor" else "tutor"
         connection.configuration = {
             **connection.configuration,
-            "requires_approval": False,
+            "requires_approval": other if provider.needs_approval(other) else False,
         }
     row = db.get(RouteSelection, "active")
     if row is None:

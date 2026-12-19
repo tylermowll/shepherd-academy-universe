@@ -20,10 +20,9 @@ enforces learner-only practice and reduces the initial download and public
 cache. Local validation and [automatic source checks](TASKS.md#hosted-verification)
 passed for this change. The T84 deployment predates it.
 
-Review the [known implementation gaps](ACCEPTANCE.md#known-implementation-gaps)
-before changing a shared model connection or interpreting a standalone
-vision diagnostic. A single activation can re-enable both roles on an edited
-connection. The diagnostic can send PNG bytes labeled as JPEG.
+The [provider regression checks](ACCEPTANCE.md#provider-regression-checks)
+cover independent activation after editing a shared connection and JPEG
+normalization for standalone vision diagnostics.
 
 Continue the [release acceptance checklist](ACCEPTANCE.md#items-requiring-the-maintainer):
 review real tutoring through the actual app/worker, use physical phones and

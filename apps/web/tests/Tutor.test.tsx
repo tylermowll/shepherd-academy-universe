@@ -140,6 +140,29 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+it("prevents drafting a new topic while a saved session from the URL is opening", async () => {
+  const saved = session([activity()]);
+  window.history.replaceState(null, "", `/#tutor=${sessionId}`);
+  let showSession!: (response: Response) => void;
+  const loading = new Promise<Response>((resolve) => {
+    showSession = resolve;
+  });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.endsWith("/features")) return response(capabilities);
+    if (url.endsWith("/tutor/sessions")) return response([summary(saved)]);
+    if (url.endsWith(`/tutor/sessions/${sessionId}`)) return loading;
+    throw new Error(url);
+  });
+  render(<Tutor learner={learner} offline={false} act={run} />);
+  expect(screen.getByLabelText("What are you working on?")).toBeDisabled();
+  expect(screen.getByText("Opening saved session…")).toBeVisible();
+  showSession(new Response(JSON.stringify(saved)));
+  expect(
+    await screen.findByLabelText("Your work or question"),
+  ).not.toHaveAttribute("readonly");
+  expect(screen.queryByText("Opening saved session…")).toBeNull();
+});
+
 it("recovers an unavailable initial session while keeping availability and saved sessions usable", async () => {
   // jsdom has no layout. Verify the navigation request here and use Playwright for geometry.
   const scrollTo = vi.fn();
@@ -2910,7 +2933,7 @@ it("resolves a permanently stale in-tab request without losing or replaying its 
   ).toBeNull();
 });
 
-it("checks an accepted in-tab submission without replay and clears only its submitted draft", async () => {
+it("finishes recovering an accepted submission across reconnection without replay and clears only its submitted draft", async () => {
   const draft = "My claim is supported by observations of nesting birds.";
   const initial = session([activity()]);
   const saved = session([
@@ -2920,8 +2943,17 @@ it("checks an accepted in-tab submission without replay and clears only its subm
   let sessionUnavailable = false;
   let submissions = 0;
   let checks = 0;
+  let resumeRecovery!: (response: Response) => void;
   const fetcher = vi.fn((url: string) => {
     if (url.endsWith("/features")) return response(capabilities);
+    if (
+      url.endsWith(`/tutor/sessions/${sessionId}`) &&
+      checks === 2 &&
+      !resumeRecovery
+    )
+      return new Promise<Response>((resolve) => {
+        resumeRecovery = resolve;
+      });
     if (url.endsWith(`/tutor/sessions/${sessionId}`))
       return sessionUnavailable
         ? response({ detail: "Not found" }, 404)
@@ -2973,6 +3005,9 @@ it("checks an accepted in-tab submission without replay and clears only its subm
   ).not.toBeNull();
   sessionUnavailable = false;
   fireEvent.click(screen.getByRole("button", { name: "Check saved request" }));
+  await vi.waitFor(() => expect(resumeRecovery).toBeDefined());
+  fireEvent(window, new Event("online"));
+  resumeRecovery(new Response(JSON.stringify(saved)));
   await screen.findByText(/Your interrupted request was saved/);
   expect(composer).toHaveValue("");
   expect(composer).not.toHaveAttribute("readonly");

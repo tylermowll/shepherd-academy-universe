@@ -14,9 +14,94 @@ A task is complete only after its requirements and exit checks pass.
   passed. The last recorded private deployment remains
   [T84](#t84--publish-and-privately-deploy-the-learning-workbench-2026-10-29)
   at schema `0021_published_library`.
-- [ACCEPTANCE](ACCEPTANCE.md#known-implementation-gaps) tracks the shared
-  model approval and standalone vision diagnostic issues found in T92, along
-  with outstanding model, device, accessibility and recovery checks.
+- [T94](#t94--fix-provider-photo-and-learner-workflow-bugs-2026-12-19) addresses
+  the provider issues found in T92 and reviews the learner and worker flows.
+  [ACCEPTANCE](ACCEPTANCE.md#items-requiring-the-maintainer) tracks outstanding
+  model, device, accessibility and recovery checks.
+
+## T94 — Fix provider, photo and learner workflow bugs (2026-12-19)
+
+Reviewed the current implementation against SPECIFICATION sections 3, 4, 7–13
+and 16 using synthetic fixtures and temporary on-disk SQLite databases.
+
+### Changes and reproduction
+
+Backend paths below are relative to `apps/api/src/math_tutor`, backend tests
+to `apps/api/tests` and web paths to `apps/web`.
+
+- Both activation orders reproduced the issue from T92. After editing a
+  shared connection and recording fresh tests, activating one role enabled
+  both. `adapters/providers/config.py` and `api/providers.py` now check and
+  report approval per role. Existing saved approvals are preserved.
+  `src/AdultPanel.tsx` and `src/ProviderConnections.tsx` show the pending
+  role and retain the confirmed choice if a subsequent read fails. Regenerated
+  `contracts/openapi.json` and `src/generated/api.d.ts` with `make contracts`.
+  Coverage includes `integration/test_provider_connections.py`,
+  `tests/AdultPanel.test.tsx`, `tests/ProviderConnections.test.tsx`,
+  `tests/AdminNavigation.test.tsx` and the root `tests/smoke/connections.spec.ts`.
+- Captured PNG bytes in the mock and standalone vision requests.
+  `evaluation.py` now uses the upload JPEG normalizer on both paths.
+  `unit/test_evaluation.py` compares the request bytes with normalized fixtures.
+- `retention.py`, `worker.py`, `api/photos.py` and `api/practice.py` recheck
+  photo availability after reading or preparing an image. Tests reproduced
+  disclosure after expiry, completion or logout and a retry that needed an
+  expired photo. Retries from a saved reading remain available. New work
+  and explicit retries now update the session timestamp at acceptance. The
+  next sweep previously removed new work near the old session deadline.
+  See `integration/test_photo_expiry.py` and `integration/test_retention_recovery.py`.
+- A learner could reuse one key for different commands and receive the wrong
+  receipt. A valid key starting with `activity:` could also hide an accepted
+  submission from recovery and discussion. `request_recovery.py`,
+  `api/tutoring.py`, `api/practice.py` and `api/photos.py` share the lookup.
+  `adapters/db/models.py` and `tutoring.py` distinguish internal generation
+  from learner work. A follow-up case reproduced a hint after a reference
+  photo that used the exact activity key. The check now includes the
+  assignment version. `integration/test_request_recovery.py` covers these
+  cases. No database schema change.
+- `src/Tutor.tsx` and `tests/Tutor.test.tsx` cover two reproduced races. A
+  reconnection could interrupt opening a recovered submission. The start
+  form could accept a draft while opening a saved session and then hide it.
+- `teaching.py` and `unit/test_teaching_boundaries.py` cover numeric solutions
+  in criteria and copied equations using fractions, signs, leading decimals,
+  simple TeX and reversed equalities. These checks recognize specific forms
+  and cannot establish semantic correctness.
+- Updated the shared-connection, diagnostic and retention descriptions in
+  `README.md`, `evals/MANIFEST.md` and the guides under `docs/` including
+  ACCEPTANCE, FLOWS, HANDOFF, PHONE_SETUP, PROVIDER_STATUS, RUNBOOK,
+  SPECIFICATION, THREAT_MODEL, TUTOR_EVALUATION, UI_UX_REVIEW and this file.
+
+### Local verification
+
+- The sandbox blocked Node subprocesses and uv cache writes and stalled
+  async pytest fixtures. Reruns with local process and cache access passed
+  with inherited operator and provider settings excluded. Python 3.15.3
+  loaded SQLite 3.55.0, above the 3.53.1 floor. Node 26.13.0 and pnpm 12.16.1
+  passed `make toolchain-check`.
+- `make check` passed lint, formatting, types, 416 Python unit tests,
+  11 toolchain tests, 369 web tests, builds, contract regeneration comparison,
+  docs, tracked secret scan and infrastructure checks. The subsequent browser
+  test extension passed TypeScript, ESLint and Prettier checks.
+- `make test-integration` passed all 488 cases on the final code, including
+  the photo-based hint case. Earlier runs passed 482 and 487 cases as the
+  coverage grew. `make eval-mock` passed 33 exact cases,
+  30 vision entries, 36 reading stages, 36 teaching stages and 20 adversarial
+  teaching stages. Reports went to a temporary `MOCK_REPORT_DIR`.
+- Focused `pnpm exec playwright test` passed 18 cases across desktop and
+  mobile Chromium emulation. The selection included all three synthetic
+  adapter workflows in `connections.spec.ts`, the composer in
+  `conversation.spec.ts`, draft preservation through Help and History in
+  `navigation.spec.ts`, all of `request-recovery.spec.ts` and the phone photo
+  through next activity in `tutor.spec.ts`. The compatible adapter case
+  edited the shared connection, retested both roles and checked learner
+  availability after tutor activation alone. Browser requests used generated
+  keys. The exact-key hint case ran separately against the API.
+- `make hooks-files-check` passed, as did file hooks on the new photo expiry
+  test and `git diff --check`. A separate Prettier check of the edited guides
+  flagged historical formatting in TASKS. Comparing formatter diffs against
+  `a09317d` confirmed the same changes before and after this entry.
+
+This local review excluded the full browser and container release suites,
+dependency audits, paid or live inference, physical devices and deployment.
 
 ## T93 — Illustrate the app workflows (2026-12-19)
 
@@ -69,7 +154,7 @@ archived tasks, product requirements and runtime behavior intact.
   `evals/MANIFEST.md` and `evals/fixtures/the-necklace-README.md` for
   connection approvals, prompt versions, diagnostic limits and current controls.
 - Reconciled `docs/ACCEPTANCE.md`, `docs/HANDOFF.md`, `docs/UI_UX_REVIEW.md`
-  and this file with T91 and the two [implementation gaps](ACCEPTANCE.md#known-implementation-gaps).
+  and this file with T91 and the two [implementation gaps](ACCEPTANCE.md#provider-regression-checks).
   Checked the GitHub push run and job results for `e99caaf` without triggering a run.
 
 ### Documentation review checks

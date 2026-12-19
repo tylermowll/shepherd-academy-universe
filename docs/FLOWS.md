@@ -213,10 +213,9 @@ The server checks the selection, capabilities, current test, audience and
 processing permissions. There is no automatic fallback. A local reader paired
 with a cloud tutor can still send the transcribed text to the cloud.
 
-**After editing a shared connection**, retesting both roles and activating
-one can [re-enable both](ACCEPTANCE.md#known-implementation-gaps). Use separate
-connections when the roles need independent approval. See the
-[model setup instructions](PROVIDER_STATUS.md#test-and-select-the-tutor-and-photo-reader).
+After [editing a shared connection](PROVIDER_STATUS.md#editing-a-selected-connection),
+retest and reactivate each role separately. Activating one role leaves the
+other blocked until you approve it.
 
 ## System architecture
 

@@ -31,13 +31,14 @@ from math_tutor.adapters.db.models import (
 )
 from math_tutor.adapters.db.types import utcnow
 from math_tutor.adapters.images import delete_image, object_path, store_image
+from math_tutor.adapters.providers.contracts import ProviderError
 
 
-async def upload(student: AsyncClient, problem_id: str) -> UUID:
+async def upload(student: AsyncClient, problem_id: str, key: str | None = None) -> UUID:
     response = await student.post(
         f"/api/v1/problems/{problem_id}/photos?version=1",
         content=photo_bytes(),
-        headers={"Idempotency-Key": str(uuid4())},
+        headers={"Idempotency-Key": key or str(uuid4())},
     )
     assert response.status_code == 202, response.text
     return UUID(response.json()["id"])
@@ -48,6 +49,53 @@ def image_key(engine: Engine, operation: UUID) -> str:
         row = db.get(Submission, operation)
         assert row is not None and row.image_key is not None
         return row.image_key
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["text", "photo", "retry"])
+async def test_new_work_refreshes_session_retention_but_duplicate_receipts_do_not(
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    monkeypatch.setenv("HISTORY_RETENTION_DAYS", "1")
+    session_id, problem = await start(student)
+    key = str(uuid4())
+
+    async def submit() -> UUID:
+        if action == "photo":
+            return await upload(student, problem["id"], key)
+        return UUID((await send(student, problem, key=key))["id"])
+
+    if action == "retry":
+        operation = await submit()
+
+        def timeout(*_args: object) -> None:
+            raise ProviderError("timeout", retryable=True)
+
+        monkeypatch.setattr(worker, "complete", timeout)
+        assert worker.run_once(engine)
+    with Session(engine) as db:
+        session = db.get(PracticeSession, UUID(session_id))
+        assert session is not None
+        session.created_at = session.updated_at = utcnow() - timedelta(hours=23, minutes=59)
+        db.commit()
+    if action == "retry":
+        assert (await student.post(f"/api/v1/operations/{operation}/retry")).status_code == 202
+    else:
+        operation = await submit()
+
+    # The next sweep crosses the old deadline before the worker runs.
+    monkeypatch.setattr(retention, "utcnow", lambda: utcnow() + timedelta(minutes=2))
+    retention.sweep(engine)
+    result = await student.get(f"/api/v1/operations/{operation}")
+    assert result.status_code == 200 and result.json()["status"] == "queued"
+    with Session(engine) as db:
+        accepted = db.scalar(
+            select(PracticeSession.updated_at).where(PracticeSession.id == UUID(session_id))
+        )
+    assert await submit() == operation
+    with Session(engine) as db:
+        session = db.get(PracticeSession, UUID(session_id))
+        assert session is not None and session.updated_at == accepted
 
 
 @pytest.mark.anyio

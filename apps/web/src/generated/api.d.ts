@@ -1531,11 +1531,7 @@ export interface components {
         "default" | "minimal" | "low" | "medium" | "high" | "xhigh";
       /** Recent Tests */
       recent_tests?: components["schemas"]["ProbeResultPublic"][];
-      /**
-       * Requires Approval
-       * @default false
-       */
-      requires_approval: boolean;
+      requires_approval: components["schemas"]["RoleApprovalsRequired"];
       /**
        * Structured Output Mode
        * @default native
@@ -1629,6 +1625,13 @@ export interface components {
       source: "reference_text" | "reference_photo";
       /** Text */
       text: string;
+    };
+    /** RoleApprovalsRequired */
+    RoleApprovalsRequired: {
+      /** Tutor */
+      tutor: boolean;
+      /** Vision */
+      vision: boolean;
     };
     /** Routes */
     Routes: {

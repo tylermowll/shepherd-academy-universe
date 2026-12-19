@@ -23,12 +23,14 @@ from math_tutor.adapters.db.models import (
     Submission,
     TutorTurn,
 )
+from math_tutor.adapters.db.types import utcnow
 from math_tutor.adapters.providers.contracts import FeedbackPublic, ReadingPayload
 from math_tutor.api.access import Database, LearnerSession, require_owner
 from math_tutor.api.learners import Acknowledged
 from math_tutor.api.schemas import ProblemInstancePublic
 from math_tutor.reading import ActivitySource, MaterialFocus, ReadingPassage, material_focus
-from math_tutor.request_recovery import require_uncancelled
+from math_tutor.request_recovery import accepted_request, require_uncancelled
+from math_tutor.retention import PHOTO_EXPIRED_MESSAGE, available_photo_key
 from math_tutor.tutoring import rejected_reference_reading
 
 router = APIRouter(prefix="/api/v1", tags=["practice"])
@@ -141,6 +143,17 @@ def owned_operation(db: Session, actor: DeviceSession, operation_id: UUID) -> Su
     return row
 
 
+def photo_retry_expired(row: Submission, job: Job | None) -> bool:
+    # A retry of the tutor stage needs only the already-saved reading.
+    return (
+        row.status == "failed"
+        and job is not None
+        and job.retryable
+        and job.stage in {"interpreting", "interpreting_reference"}
+        and available_photo_key(row) is None
+    )
+
+
 def can_retry(db: Session, row: Submission, job: Job | None) -> bool:
     """Expose the same retry transition that the command can actually accept."""
     if (
@@ -148,6 +161,7 @@ def can_retry(db: Session, row: Submission, job: Job | None) -> bool:
         or job is None
         or job.state != "failed"
         or not job.retryable
+        or photo_retry_expired(row, job)
         or job.attempts >= 6
         or job.call_count >= 6
         or job.stage
@@ -218,11 +232,11 @@ def operation_public(
     return OperationPublic(
         id=row.id,
         problem_id=row.problem_id,
-        kind="generation" if row.request_key == f"activity:{row.problem_id}" else row.kind,
+        kind="generation" if row.is_generation else row.kind,
         text=row.text,
         work_text=row.work_text,
         status=row.status,
-        safe_error=row.safe_error,
+        safe_error=PHOTO_EXPIRED_MESSAGE if photo_retry_expired(row, job) else row.safe_error,
         error_code=error_code,
         retryable=can_retry(db, row, job),
         created_at=row.created_at,
@@ -317,13 +331,9 @@ def submit(
     session = owned_session(db, actor, problem.session_id)
     key, payload = request_key(request), digest({"problem_id": problem_id, **body.model_dump()})
     require_uncancelled(db, session.learner_id, key)
-    old = db.scalar(
-        select(Submission).where(
-            Submission.learner_id == session.learner_id, Submission.request_key == key
-        )
-    )
+    old = accepted_request(db, session.learner_id, key)
     if old:
-        if old.payload_hash != payload:
+        if not isinstance(old, Submission) or old.payload_hash != payload:
             raise HTTPException(409, "Request key already used with different input.")
         return operation_public(db, old)
     assert_available(db, problem, body.version)
@@ -360,6 +370,7 @@ def submit(
     )
     db.add(row)
     db.flush()
+    session.updated_at = row.created_at
     db.add(
         Job(
             submission_id=row.id,
@@ -418,6 +429,7 @@ def retry_operation(operation_id: UUID, db: Database, actor: LearnerSession) -> 
     if not can_retry(db, row, job):
         raise HTTPException(409, "Operation cannot be retried.")
     assert job is not None
+    owned_problem(db, actor, row.problem_id).session.updated_at = utcnow()
     row.status, row.safe_error = "queued", None
     job.state, job.lease_token = "queued", None
     return operation_public(db, row)

@@ -34,7 +34,7 @@ from math_tutor.adapters.providers.contracts import (
     ProviderError,
 )
 from math_tutor.providers import authorize_route, complete, effective_configuration
-from math_tutor.retention import photo_expired, purge_completed_photo
+from math_tutor.retention import PHOTO_EXPIRED_MESSAGE, available_photo_key, purge_completed_photo
 from math_tutor.tutoring import finish_model, make_request
 
 logger = logging.getLogger(__name__)
@@ -168,6 +168,13 @@ class Prepared:
     source: str
 
 
+def _require_photo_key(row: Submission) -> str:
+    key = available_photo_key(row)
+    if key is None:
+        raise ProviderError("photo_expired", safe_message=PHOTO_EXPIRED_MESSAGE)
+    return key
+
+
 def prepare(engine: Engine, work: Claim) -> Prepared:
     with Session(engine) as db:
         db.connection(execution_options={"sqlite_begin_immediate": True})
@@ -203,21 +210,14 @@ def prepare(engine: Engine, work: Claim) -> Prepared:
         name, provider = authorize_route(db, config, stage, row.learner_id)
         if job.call_count >= 6:
             raise ProviderError("call_budget")
-        image = (
-            read_image(row.image_key)
-            if stage == "vision" and row.image_key and not photo_expired(row)
-            else None
-        )
-        if stage == "vision" and image is None:
-            raise ProviderError(
-                "photo_expired",
-                safe_message="Photo expired. Submit a new photo or use typed input.",
-            )
+        image = read_image(_require_photo_key(row)) if stage == "vision" else None
         request = make_request(db, job, row, problem, session, provider, image)
-        # Private image I/O and context construction can outlive the lease.
+        # Private image I/O and context construction can outlive the lease or photo.
         # Recheck admission after preparation, before recording or billing a call.
         if job.lease_expires_at is None or job.lease_expires_at <= utcnow():
             raise ProviderError("canceled")
+        if stage == "vision":
+            _require_photo_key(row)
         call = ModelCall(
             submission_id=row.id,
             provider_id=name,

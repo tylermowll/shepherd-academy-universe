@@ -41,7 +41,7 @@ const providers: Schema<"ProvidersPublic"> = {
       managed: false,
       key_configured: false,
       key_needs_replacement: false,
-      requires_approval: false,
+      requires_approval: { tutor: false, vision: false },
       eligibility_record: "Synthetic test fixture.",
       configured_context_limit: 8192,
       configured_output_limit: 16384,
@@ -61,7 +61,7 @@ const providers: Schema<"ProvidersPublic"> = {
       managed: false,
       key_configured: false,
       key_needs_replacement: false,
-      requires_approval: false,
+      requires_approval: { tutor: false, vision: false },
       eligibility_record: "Synthetic test fixture.",
       configured_context_limit: 8192,
       configured_output_limit: 16384,
@@ -406,7 +406,7 @@ describe("AI settings page", () => {
       routes: { tutor: "local-text", vision: "demo" },
       providers: providers.providers.map((provider) =>
         provider.id === "local-text"
-          ? { ...provider, requires_approval: true }
+          ? { ...provider, requires_approval: { tutor: true, vision: true } }
           : provider,
       ),
     };
@@ -427,6 +427,46 @@ describe("AI settings page", () => {
     expect(card().getByRole("button", { name: "Use as tutor" })).toBeEnabled();
     expect(fetch).toHaveBeenCalledOnce();
   });
+
+  it.each(["tutor", "photo reader"])(
+    "offers reactivation only for the pending %s on a shared connection",
+    async (pending) => {
+      const active = pending === "tutor" ? "photo reader" : "tutor";
+      const settings: Schema<"ProvidersPublic"> = {
+        ...providers,
+        routes: { tutor: "local-text", vision: "local-text" },
+        providers: providers.providers.map((provider) => ({
+          ...provider,
+          image_input: true,
+          vision_probed: true,
+          requires_approval: {
+            tutor: pending === "tutor",
+            vision: pending === "photo reader",
+          },
+        })),
+      };
+      vi.mocked(fetch).mockResolvedValueOnce(response(settings));
+      render(<AdultPanel {...props()} page="settings" />);
+      const summary = await screen.findByRole("region", {
+        name: "Current models",
+      });
+      const status = (role: string) =>
+        within(summary).getByText(`Current ${role}`).closest("div");
+      expect(status(pending)).toHaveTextContent("Activation needed");
+      expect(status(active)).not.toHaveTextContent("Activation needed");
+      expect(card().getByText(`Active ${active}`)).toBeVisible();
+      expect(
+        card().getByText(`Selected ${pending} — activation needed`),
+      ).toBeVisible();
+      authorize();
+      expect(
+        card().getByRole("button", { name: `Use as ${active}` }),
+      ).toBeDisabled();
+      expect(
+        card().getByRole("button", { name: `Use as ${pending}` }),
+      ).toBeEnabled();
+    },
+  );
 
   it("blocks activation until the matching role has passed without requiring the other role", async () => {
     vi.stubGlobal(
@@ -617,7 +657,7 @@ describe("AI settings page", () => {
   it("retains a confirmed activation when only refreshing details fails and blocks stale mutations", async () => {
     let saved = false;
     let recover = false;
-    const routes = { tutor: "local-text", vision: "demo" };
+    const routes = { tutor: "local-text", vision: "local-text" };
     const fetcher = vi.fn((url: string) => {
       if (url.endsWith("/providers/routes/tutor")) {
         saved = true;
@@ -628,7 +668,17 @@ describe("AI settings page", () => {
           ? response({ detail: "Synthetic refresh loss" }, 503)
           : response({
               ...providers,
-              routes: saved ? routes : providers.routes,
+              routes: saved ? routes : { ...routes, tutor: "demo" },
+              providers: providers.providers.map((provider) =>
+                provider.id === "local-text"
+                  ? {
+                      ...provider,
+                      image_input: true,
+                      vision_probed: true,
+                      requires_approval: { tutor: !saved, vision: true },
+                    }
+                  : provider,
+              ),
             }),
       );
     });
@@ -644,6 +694,10 @@ describe("AI settings page", () => {
     expect(
       screen.getByRole("region", { name: "Current models" }),
     ).toHaveTextContent("Current tutor local-text / synthetic-model");
+    expect(card().getByText("Active tutor")).toBeVisible();
+    expect(
+      card().getByText("Selected photo reader — activation needed"),
+    ).toBeVisible();
     expect(card().getByRole("button", { name: "Test tutor" })).toBeDisabled();
     recover = true;
     fireEvent.click(

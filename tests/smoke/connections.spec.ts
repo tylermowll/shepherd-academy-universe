@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import type { Schema } from "../../apps/web/src/client";
 import { createLearner, login, navigate } from "./support";
 
 const syntheticKey = "synthetic-connection-browser-fixture-only";
@@ -671,7 +672,8 @@ for (const adapter of ["vllm", "ollama", "compatible"] as const) {
       expect(fixture.calls()).toBe(5 + failedCalls);
       expect(fixture.authenticatedCalls()).toBe(5 + failedCalls);
 
-      await restoreDemoRoutes(page);
+      // Keep the compatible connection selected for both roles across the edit.
+      if (adapter !== "compatible") await restoreDemoRoutes(page);
       await navigate(page, "Settings");
       await page.getByRole("tab", { name: /Models/ }).click();
       const editConnection = card.getByRole("button", {
@@ -708,6 +710,39 @@ for (const adapter of ["vllm", "ollama", "compatible"] as const) {
       // Editing persisted settings doesn't redisplay the saved secret.
       const edited = await page.request.get("/api/v1/admin/providers");
       expect(await edited.text()).not.toContain(syntheticKey);
+      if (adapter === "compatible") {
+        for (const role of ["tutor", "photo reader"]) {
+          page.once("dialog", (dialog) => dialog.accept());
+          await card
+            .getByRole("button", { name: `Test ${role}`, exact: true })
+            .click();
+          await expect(
+            role === "tutor" ? tutorStatus : photoReaderStatus,
+          ).toContainText("Passed");
+        }
+        await card
+          .getByLabel(`I authorize ${id} to process future learner work.`)
+          .check();
+        await card.getByRole("button", { name: "Use as tutor" }).click();
+        await expect(
+          card.getByText("Active tutor", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          card.getByText("Selected photo reader — activation needed"),
+        ).toBeVisible();
+        const session = await learnerPage.request.get("/api/v1/auth/session");
+        const identity = (await session.json()) as Schema<"SessionStatus">;
+        const features = await learnerPage.request.get(
+          `/api/v1/learners/${identity.learner_id}/features`,
+        );
+        expect(await features.json()).toMatchObject({
+          tutoring_available: true,
+          photos_available: false,
+        });
+        expect(fixture.calls()).toBe(8 + failedCalls);
+        await restoreDemoRoutes(page);
+        await page.reload();
+      }
       await page.getByRole("tab", { name: /Models/ }).click();
       const details = card.getByText("Technical details and actions", {
         exact: true,

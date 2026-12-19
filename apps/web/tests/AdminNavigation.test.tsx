@@ -60,7 +60,7 @@ const providers: Schema<"ProvidersPublic"> = {
       managed: false,
       key_configured: false,
       key_needs_replacement: false,
-      requires_approval: false,
+      requires_approval: { tutor: false, vision: false },
       eligibility_record: "Synthetic fixture only.",
       configured_context_limit: 8192,
       configured_output_limit: 16384,

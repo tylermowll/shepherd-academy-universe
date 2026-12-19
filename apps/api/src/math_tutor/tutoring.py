@@ -291,7 +291,7 @@ def discussion(
             Submission.learner_id == current.learner_id,
             Submission.id != current.id,
             Submission.status.in_(["completed", "failed", "canceled"]),
-            ~Submission.request_key.startswith("activity:"),
+            ~Submission.is_generation,
         )
     )
     if current_activity_only:

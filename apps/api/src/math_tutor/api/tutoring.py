@@ -39,7 +39,7 @@ from math_tutor.reading import (
     material_focus,
     section_offsets,
 )
-from math_tutor.request_recovery import require_uncancelled
+from math_tutor.request_recovery import accepted_request, require_uncancelled
 from math_tutor.tutoring import (
     LearningIntent,
     LearningLevel,
@@ -177,47 +177,26 @@ class TutorRequestResolutionPublic(BaseModel):
 
 
 def find_receipt(db: Session, learner_id: UUID, key: str) -> TutorRequestReceiptPublic | None:
-    session = db.scalar(
-        select(PracticeSession).where(
-            PracticeSession.learner_id == learner_id,
-            PracticeSession.mode == "ai_tutor",
-            PracticeSession.request_key == key,
-        )
-    )
-    if session is not None:
-        return TutorRequestReceiptPublic(kind="session", session_id=session.id)
-    problem = db.scalar(
-        select(ProblemInstance)
-        .join(PracticeSession)
-        .where(
-            PracticeSession.learner_id == learner_id,
-            PracticeSession.mode == "ai_tutor",
-            ProblemInstance.request_key == key,
-        )
-    )
-    if problem is not None:
+    accepted = accepted_request(db, learner_id, key)
+    if isinstance(accepted, PracticeSession) and accepted.mode == "ai_tutor":
+        return TutorRequestReceiptPublic(kind="session", session_id=accepted.id)
+    if isinstance(accepted, ProblemInstance):
         return TutorRequestReceiptPublic(
-            kind="activity", session_id=problem.session_id, activity_id=problem.id
+            kind="activity", session_id=accepted.session_id, activity_id=accepted.id
         )
-    submission = db.scalar(
-        select(Submission)
-        .join(ProblemInstance, Submission.problem_id == ProblemInstance.id)
-        .join(PracticeSession, ProblemInstance.session_id == PracticeSession.id)
-        .where(
-            Submission.learner_id == learner_id,
-            Submission.request_key == key,
-            PracticeSession.mode == "ai_tutor",
-            ~Submission.request_key.startswith("activity:"),
-        )
-    )
-    if submission is not None:
-        problem = db.get(ProblemInstance, submission.problem_id)
-        assert problem is not None
+    if isinstance(accepted, Submission) and not accepted.is_generation:
+        problem = db.get(ProblemInstance, accepted.problem_id)
+        if (
+            problem is None
+            or problem.session.mode != "ai_tutor"
+            or problem.session.learner_id != learner_id
+        ):
+            return None
         return TutorRequestReceiptPublic(
             kind="submission",
             session_id=problem.session_id,
             activity_id=problem.id,
-            submission_id=submission.id,
+            submission_id=accepted.id,
         )
     return None
 
@@ -308,13 +287,13 @@ def create_session(
         request_payload["initial_activity"] = activity_request_payload(body.initial_activity)
     key, payload = request_key(request), digest(request_payload)
     require_uncancelled(db, body.learner_id, key)
-    old = db.scalar(
-        select(PracticeSession).where(
-            PracticeSession.learner_id == body.learner_id, PracticeSession.request_key == key
-        )
-    )
+    old = accepted_request(db, body.learner_id, key)
     if old:
-        if old.payload_hash != payload or old.mode != "ai_tutor":
+        if (
+            not isinstance(old, PracticeSession)
+            or old.payload_hash != payload
+            or old.mode != "ai_tutor"
+        ):
             raise HTTPException(409, "Request key already used with different input.")
         return public_session(db, old)
     authorize_route(db, effective_configuration(db), "tutor", body.learner_id)
@@ -338,7 +317,7 @@ def create_session(
     db.add(row)
     db.flush()
     if body.initial_activity is not None:
-        activity(row.id, body.initial_activity, request, db, actor)
+        create_activity(db, row, body.initial_activity, key)
     return public_session(db, row)
 
 
@@ -406,20 +385,31 @@ def activity(
 ) -> ProblemPublic:
     private_tutoring()
     session = owned_tutoring_session(db, actor, session_id)
-    key, payload = request_key(request), digest(activity_request_payload(body))
+    key = request_key(request)
     require_uncancelled(db, session.learner_id, key)
+    accepted = accepted_request(db, session.learner_id, key)
+    if accepted:
+        if (
+            not isinstance(accepted, ProblemInstance)
+            or accepted.session_id != session_id
+            or accepted.parameters.get("request_digest") != digest(activity_request_payload(body))
+        ):
+            raise HTTPException(409, "Request key already used with different input.")
+        return problem_public(db, accepted)
+    return create_activity(db, session, body, key)
+
+
+def create_activity(
+    db: Session, session: PracticeSession, body: TutorActivityInput, key: str
+) -> ProblemPublic:
+    payload = digest(activity_request_payload(body))
     problems = list(
         db.scalars(
             select(ProblemInstance)
-            .where(ProblemInstance.session_id == session_id)
+            .where(ProblemInstance.session_id == session.id)
             .order_by(ProblemInstance.position)
         )
     )
-    for old in problems:
-        if old.request_key == key:
-            if old.parameters.get("request_digest") != payload:
-                raise HTTPException(409, "Request key already used with different input.")
-            return problem_public(db, old)
     if session.status != "open":
         raise HTTPException(409, "Start another session to continue.")
     for old in problems:

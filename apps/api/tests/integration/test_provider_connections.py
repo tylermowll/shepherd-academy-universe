@@ -120,7 +120,7 @@ async def test_private_connection_lifecycle_encrypts_reopens_and_never_returns_k
     saved = next(p for p in data["providers"] if p["id"] == "local")
     assert saved["base_url"] == "http://127.0.0.1:11434"
     assert saved["managed"] and saved["key_configured"] and not saved["key_needs_replacement"]
-    assert saved["requires_approval"]
+    assert saved["requires_approval"] == {"tutor": True, "vision": True}
     assert not saved["tutor_probed"] and not saved["vision_probed"]
     assert data["routes"] == {"tutor": "demo", "vision": "demo"}
     assert KEY not in response.text and "encrypted_api_key" not in response.text
@@ -490,7 +490,8 @@ async def test_current_schema_probes_require_explicit_consent_and_do_not_activat
         "ReadingPayload",
     ]
     saved = next(p for p in (await adult.get(BASE)).json()["providers"] if p["id"] == "local")
-    assert saved["tutor_probed"] and saved["vision_probed"] and saved["requires_approval"]
+    assert saved["tutor_probed"] and saved["vision_probed"]
+    assert saved["requires_approval"] == {"tutor": True, "vision": True}
     with Session(engine) as db:
         config = effective_configuration(db).model_copy(update={"routes": Routes(tutor="local")})
         with pytest.raises(ProviderError, match="approval_required"):
@@ -910,6 +911,41 @@ async def test_failed_or_stale_probe_does_not_record_success(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("first", "second"), [("tutor", "vision"), ("vision", "tutor")])
+async def test_edited_shared_connection_requires_independent_reactivation(
+    adult: AsyncClient,
+    student: AsyncClient,
+    engine: Engine,
+    first: Literal["tutor", "vision"],
+    second: Literal["tutor", "vision"],
+) -> None:
+    await add(adult)
+    record_probes(engine)
+    await activate_both(adult)
+    features = f"/api/v1/learners/{(await learner_ids(adult))[0]}/features"
+    edited = connection(model="changed-model")
+    assert (await adult.put(BASE + "/connections/local", json=edited)).status_code == 200
+    record_probes(engine)
+    blocked = (await student.get(features)).json()
+    assert not blocked["tutoring_available"] and not blocked["photos_available"]
+
+    # Repeating an activation or saving an unchanged form must not lift the other gate.
+    for _ in range(2):
+        assert (await select_role(adult, stage=first, expected="local")).status_code == 200
+    assert (await adult.put(BASE + "/connections/local", json=edited)).status_code == 200
+    partial = (await student.get(features)).json()
+    assert partial["tutoring_available"] == (first == "tutor")
+    assert partial["photos_available"] == (first == "vision")
+    saved = next(p for p in (await adult.get(BASE)).json()["providers"] if p["id"] == "local")
+    assert saved["tutor_probed"] and saved["vision_probed"]
+    assert saved["requires_approval"] == {first: False, second: True}
+
+    assert (await select_role(adult, stage=second, expected="local")).status_code == 200
+    ready = (await student.get(features)).json()
+    assert ready["tutoring_available"] and ready["photos_available"]
+
+
+@pytest.mark.anyio
 async def test_activation_validates_only_requested_role_and_rolls_back_failed_approval(
     adult: AsyncClient, engine: Engine
 ) -> None:
@@ -934,7 +970,8 @@ async def test_activation_validates_only_requested_role_and_rolls_back_failed_ap
     assert response.json() == {"tutor": "local", "vision": "demo"}
     with Session(engine) as db:
         config = effective_configuration(db)
-        assert not config.providers["local"].requires_approval
+        assert not config.providers["local"].needs_approval("tutor")
+        assert config.providers["local"].needs_approval("vision")
         assert config.routes == Routes(tutor="local")
     assert (await select_role(adult, stage="vision")).status_code == 422
     assert (await adult.get(BASE)).json()["routes"] == {"tutor": "local", "vision": "demo"}

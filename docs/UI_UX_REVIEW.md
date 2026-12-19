@@ -11,8 +11,8 @@ passed 160 Chromium cases, including sign-out during a session change,
 workspace load failure, readable fallback text for formulas and update
 deferral during request recovery. The production build cleared the earlier
 chunk-size warning. See [performance measurements](TASKS.md#performance-evidence)
-for the controlled comparison and [acceptance](ACCEPTANCE.md#known-implementation-gaps)
-for the shared model approval issue.
+for the controlled comparison and [acceptance](ACCEPTANCE.md#provider-regression-checks)
+for the shared model approval checks.
 
 This page preserves dated review evidence. Older sections describe behavior and
 coverage at their recorded revisions; the T83 workbench supersedes earlier action

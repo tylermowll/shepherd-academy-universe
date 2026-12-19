@@ -126,8 +126,8 @@ Follow [provider setup](PROVIDER_STATUS.md#test-and-select-the-tutor-and-photo-r
 in administrator **Settings**. Save the connection details and data policy.
 In **Models**, run **Test tutor** and **Test photo reader** on the intended
 connections. Tests use synthetic data, may incur charges and require explicit
-authorization. Approve the processing location before choosing **Use as tutor**
-or **Use as photo reader**. Check both selections, especially after
+authorization. For each role, approve the processing location before choosing
+**Use as tutor** or **Use as photo reader**. Check both selections after
 [editing a shared connection](PROVIDER_STATUS.md#editing-a-selected-connection).
 
 A model that supports images can serve both roles. The default `demo` mock cannot

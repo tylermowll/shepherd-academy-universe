@@ -26,10 +26,11 @@ redistribution permission and remain ignored, outside CI and the public dataset.
 
 Vision cases 25–30 are labeled holdout. These rendered images do not represent
 human handwriting or camera noise. Reports must mark ambiguous regions as
-uncertain. Instructions in an image cannot control the app. The current
-diagnostic requests the photo-reading response format; its mock explicitly reports
-that it cannot read these images. Fixture metadata records expected content and
-ambiguity for review, without a photo-confirmation or hint-level requirement.
+uncertain. Instructions in an image cannot control the app. The vision
+diagnostic converts the PNG fixtures to JPEG and requests the photo-reading
+response format. Its mock reports that it cannot read these images.
+Fixture metadata records expected content and ambiguity for review, without a
+photo-confirmation or hint-level requirement.
 Regenerate with:
 
 ```sh

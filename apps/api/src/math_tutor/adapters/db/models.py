@@ -9,13 +9,16 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     CheckConstraint,
+    ColumnElement,
     ForeignKey,
     Index,
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from math_tutor.account_names import account_key, display_name
@@ -347,6 +350,24 @@ class Submission(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime, nullable=False, default=utcnow, onupdate=utcnow
     )
+
+    @hybrid_property
+    def is_generation(self) -> bool:
+        """Generation runs on version one, before a learner can ask for a hint."""
+        return (
+            self.assignment_version == 1
+            and self.kind == "hint"
+            and self.request_key == f"activity:{self.problem_id}"
+        )
+
+    @is_generation.inplace.expression
+    @classmethod
+    def _generation_expression(cls) -> ColumnElement[bool]:
+        return (
+            (cls.assignment_version == 1)
+            & (cls.kind == "hint")
+            & (cls.request_key == func.concat("activity:", cls.problem_id))
+        )
 
 
 class PhoneUpload(Base):

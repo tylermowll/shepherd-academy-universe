@@ -81,18 +81,18 @@ combining marks or zero-width joiners can split across section boundaries
 without losing characters. A model may know future events even when the
 app excludes them from the supplied context.
 
-## Known implementation gaps
+## Provider regression checks
 
-- **Shared model approval.** [Section 3](SPECIFICATION.md#primary-screens)
-  requires separate approval for the tutor and photo reader. When both roles
-  already use the same edited connection, retesting both and reactivating
-  only one can enable both. Verify a fix by repeating that sequence in each
-  direction and checking that the other role stays blocked until approved.
-  See [editing a selected connection](PROVIDER_STATUS.md#editing-a-selected-connection).
-- **Vision diagnostic.** The [standalone adapter diagnostic](TUTOR_EVALUATION.md#adapter-diagnostic)
-  sends PNG fixtures labeled as JPEG to Chat Completions and Bedrock.
-  Check the actual JPEG upload path through the app and worker when assessing
-  handwriting. A diagnostic rejection alone cannot establish a reading failure.
+The local [T94 review](TASKS.md#t94--fix-provider-photo-and-learner-workflow-bugs-2026-12-19)
+covered the two gaps identified in T92.
+
+- After [editing a shared connection](PROVIDER_STATUS.md#editing-a-selected-connection)
+  and retesting both roles, activating either role leaves the other blocked.
+  API and Settings tests cover both activation orders.
+- The [standalone vision diagnostic](TUTOR_EVALUATION.md#adapter-diagnostic)
+  normalizes PNG fixtures to JPEG. Offline tests compare the bytes sent to
+  the mock adapter with the output of the upload normalizer. Real handwriting
+  still needs verification through the app and worker.
 
 ## Items requiring the maintainer
 

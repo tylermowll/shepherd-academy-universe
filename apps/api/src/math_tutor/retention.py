@@ -29,6 +29,8 @@ from math_tutor.adapters.images import delete_image, object_root
 
 logger = logging.getLogger(__name__)
 
+PHOTO_EXPIRED_MESSAGE = "Photo expired. Submit a new photo or use typed input."
+
 
 def limits() -> tuple[int, int]:
     photo_hours = int(os.getenv("PHOTO_RETENTION_HOURS", "24"))
@@ -38,10 +40,14 @@ def limits() -> tuple[int, int]:
     return photo_hours, history_days
 
 
-def photo_expired(row: Submission) -> bool:
+def available_photo_key(row: Submission) -> str | None:
     """Logical expiry must hold even while physical deletion is delayed."""
+    if row.image_key is None or row.status == "completed":
+        return None
     photo_hours, _ = limits()
-    return row.created_at <= utcnow() - timedelta(hours=photo_hours)
+    if row.created_at <= utcnow() - timedelta(hours=photo_hours):
+        return None
+    return row.image_key
 
 
 def record_deletion(db: Session, learner: Learner) -> None:

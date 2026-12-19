@@ -10,7 +10,10 @@ type Draft = Required<Omit<Schema<"ProviderConnectionCreate">, "api_key">> & {
 type Props = {
   configuration: Schema<"ProvidersPublic">;
   onChanged: () => Promise<void>;
-  onRoutesChanged: (routes: Schema<"Routes">) => void;
+  onRoutesChanged: (
+    routes: Schema<"Routes">,
+    stage: keyof Schema<"Routes">,
+  ) => void;
   statusStale?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onNavigate: Navigate;
@@ -443,7 +446,7 @@ export function ProviderConnections({
           return;
         }
         confirmed = true;
-        onRoutesChanged(routes);
+        onRoutesChanged(routes, stage);
         setMessage(`${provider.id} / ${provider.model} is now the ${role}.`);
         await onChanged();
       } catch (cause) {
@@ -1188,14 +1191,14 @@ export function ProviderConnections({
                       <p className="provider-active-roles">
                         {configuration.routes.tutor === provider.id && (
                           <strong>
-                            {provider.requires_approval
+                            {provider.requires_approval.tutor
                               ? "Selected tutor — activation needed"
                               : "Active tutor"}
                           </strong>
                         )}
                         {configuration.routes.vision === provider.id && (
                           <strong>
-                            {provider.requires_approval
+                            {provider.requires_approval.vision
                               ? "Selected photo reader — activation needed"
                               : "Active photo reader"}
                           </strong>
@@ -1392,7 +1395,7 @@ export function ProviderConnections({
                                 : !provider.image_input ||
                                   !provider.vision_probed) ||
                               (configuration.routes[stage] === provider.id &&
-                                !provider.requires_approval)
+                                !provider.requires_approval[stage])
                             }
                             onClick={() => activate(provider, stage)}
                           >

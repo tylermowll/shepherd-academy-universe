@@ -275,6 +275,11 @@ export function Tutor({
   const load = useCallback(
     async (id?: string, includeHistory = true) => {
       const sequence = ++loadSequence.current;
+      // A saved link can open before the learner has selected a session here.
+      // Keep the temporary start form from taking a draft that would disappear.
+      const restoring =
+        id && !displayedSession.current && !selectingSession.current;
+      if (restoring) setSelecting(true);
       const [sessions, capabilities, loaded] = await Promise.allSettled([
         includeHistory
           ? api<Schema<"TutoringSessionSummaryPublic">[]>("/tutor/sessions")
@@ -285,6 +290,7 @@ export function Tutor({
           : Promise.resolve(null),
       ]);
       if (!mounted.current || sequence !== loadSequence.current) return false;
+      if (restoring) setSelecting(false);
       let opened = false;
       if (sessions.status === "fulfilled" && sessions.value) {
         setHistory(
@@ -376,9 +382,9 @@ export function Tutor({
       receipt: Schema<"TutorRequestReceiptPublic">,
       identity: PendingRequestIdentity,
     ) => {
-      const opened = await load(receipt.session_id);
+      const opened = await selectSession(receipt.session_id);
       if (!mounted.current) return;
-      if (!opened || selectedSession.current !== receipt.session_id)
+      if (!opened)
         throw new Error(
           "The saved request could not be opened. Check its saved request again before continuing.",
         );
@@ -395,7 +401,7 @@ export function Tutor({
         "Your interrupted request was saved. Its session is open below. Your work has not been sent again.",
       );
     },
-    [clearCommandDraft, load],
+    [clearCommandDraft, selectSession],
   );
 
   useEffect(() => {
@@ -993,7 +999,7 @@ export function Tutor({
               removed.
             </p>
             <button
-              disabled={offline || refreshingHistory}
+              disabled={offline || refreshingHistory || selecting}
               onClick={() => void act(refreshHistory)}
             >
               {refreshingHistory

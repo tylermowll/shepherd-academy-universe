@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from math_tutor import evaluation
+from math_tutor.adapters.images import normalize
 from math_tutor.adapters.providers.config import Configuration, ProviderConfig
 from math_tutor.adapters.providers.contracts import ModelRequest, ModelResult, ReadingPayload
 from math_tutor.providers import complete
@@ -44,6 +45,11 @@ def test_exact_and_vision_regressions_use_current_readability_contract(
         for request in requests
     )
     assert "Not measured" in quality
+    fixtures = json.loads((FIXTURES.parent / "vision-v1.json").read_text())
+    for request, fixture in zip(requests, fixtures, strict=True):
+        assert request.private_image_bytes == normalize(
+            (FIXTURES.parent / fixture["file"]).read_bytes()
+        )
 
 
 def test_mock_evaluation_rejects_invented_readings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -144,3 +150,8 @@ def test_authorized_diagnostic_uses_current_contract_and_respects_call_limit(
     assert report["human_review"] == "required; not automatically approved"
     assert requests[0].purpose == purpose
     assert requests[0].response_schema["title"] == schema
+    if stage == "vision":
+        image = (FIXTURES.parent / report["outputs"][0]["expected"]["file"]).read_bytes()
+        assert requests[0].private_image_bytes == normalize(image)
+    else:
+        assert requests[0].private_image_bytes is None

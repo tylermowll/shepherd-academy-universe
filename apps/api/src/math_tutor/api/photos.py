@@ -10,7 +10,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from math_tutor.adapters.db.models import Job, ProblemInstance, Submission
@@ -33,8 +32,8 @@ from math_tutor.api.practice import (
     owned_session,
     request_key,
 )
-from math_tutor.request_recovery import require_uncancelled
-from math_tutor.retention import photo_expired
+from math_tutor.request_recovery import accepted_request, require_uncancelled
+from math_tutor.retention import available_photo_key
 
 router = APIRouter(prefix="/api/v1", tags=["photos"])
 _decode_slots = asyncio.Semaphore(2)
@@ -106,6 +105,7 @@ def enqueue_photo(
     )
     db.add(row)
     db.flush()
+    problem.session.updated_at = row.created_at
     db.add(
         Job(
             submission_id=row.id,
@@ -155,13 +155,9 @@ async def upload_photo(
         actor = revalidate_learner(request, db)
         problem = owned_problem(db, actor, problem_id)
         require_uncancelled(db, learner_id, key)
-        old = db.scalar(
-            select(Submission).where(
-                Submission.learner_id == learner_id, Submission.request_key == key
-            )
-        )
+        old = accepted_request(db, learner_id, key)
         if old:
-            if old.payload_hash != payload:
+            if not isinstance(old, Submission) or old.payload_hash != payload:
                 raise HTTPException(409, "Request key already used with different input.")
             return operation_public(db, old)
         row = enqueue_photo(db, problem, learner_id, version, kind, key, payload, image, rollback)
@@ -169,14 +165,19 @@ async def upload_photo(
 
 
 @router.get("/submissions/{submission_id}/image")
-def photo(submission_id: UUID, db: Database, actor: LearnerSession) -> Response:
-    row = owned_operation(db, actor, submission_id)
-    if row.image_key is None or row.status == "completed" or photo_expired(row):
+def photo(submission_id: UUID, request: Request, db: Database, actor: LearnerSession) -> Response:
+    key = available_photo_key(owned_operation(db, actor, submission_id))
+    if key is None:
         raise HTTPException(404, "Photo expired or unavailable.")
+    # Release the snapshot so completion, deletion and logout during the read are visible.
+    db.commit()
     try:
-        data = read_image(row.image_key)
+        data = read_image(key)
     except OSError:
         raise HTTPException(404, "Photo expired or unavailable.") from None
+    actor = revalidate_learner(request, db)
+    if available_photo_key(owned_operation(db, actor, submission_id)) != key:
+        raise HTTPException(404, "Photo expired or unavailable.")
     return Response(
         data,
         media_type=NORMALIZED_IMAGE_MIME_TYPE,

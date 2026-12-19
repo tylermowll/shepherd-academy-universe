@@ -276,8 +276,8 @@ in one flow. Saving, testing and activation remain separate actions. Show the
 authoritative current tutor and photo-reader connection/model above the flow;
 saved cards distinguish active roles from test readiness. **Use as tutor** and
 **Use as photo reader** must authorize and change only the requested role.
-The [known approval gap](#capability-and-policy-routing) affects connections
-already selected for both roles. Each activation includes the expected
+This applies even when both roles [share a connection](#capability-and-policy-routing).
+Each activation includes the expected
 current selection, rejects stale changes and returns saved role choices before
 success is displayed. Unchanged saves preserve valid tests and selection.
 Configuration or credential changes must invalidate the relevant evidence.
@@ -721,14 +721,13 @@ process learner work. The deterministic mock is available without a probe.
 Model self-description is unreliable for capability discovery. Do not silently
 drop images or schema requirements to make an API call succeed.
 
-**Known approval gap (verified December 19, 2026).** Section 3 requires
-independent authorization of each role. The [selection handler](../apps/api/src/math_tutor/api/providers.py)
-updates only the requested role, but clears `requires_approval` for the entire
-connection. When both roles already point to the same edited connection and
-both tests pass again, activating just one role can make both available.
-The [routing checks](../apps/api/src/math_tutor/providers.py) still enforce
-each role's probe and the learner's eligibility and cloud policy. See
-[editing a selected connection](PROVIDER_STATUS.md#editing-a-selected-connection).
+After [editing a selected connection](PROVIDER_STATUS.md#editing-a-selected-connection),
+preserve the selected roles and require a fresh test and activation for each.
+The [administrator API](../apps/api/src/math_tutor/api/providers.py) reports
+`requires_approval.tutor` and `requires_approval.vision` separately. Activating
+one role must leave the other role's approval unchanged. The
+[routing checks](../apps/api/src/math_tutor/providers.py) enforce approval,
+current capability evidence, learner eligibility and cloud policy.
 
 For structured output, prefer the provider's native schema mechanism when available; otherwise use a bounded JSON-only prompt and validate locally. The current implementation permits no automatic schema repairs or transport retries (D006/D008); all calls count toward the operation budget. Do not use regex to extract a convenient object from arbitrary prose and treat it as a successful validated result. Never reinterpret a refusal as malformed JSON and repeatedly pressure the model to answer.
 
@@ -840,7 +839,9 @@ Essential invariants:
 - Saved work/readings and original feedback remain attributable to their version
   and source until deletion.
 - A duplicate request key with the same canonical payload returns the accepted
-  command; a different payload returns `409 Conflict`.
+  command. Session starts, standalone activities and direct submissions share
+  a key space per learner. Reusing a key for a different command or payload
+  returns `409 Conflict`. A session and its initial activity share one receipt.
 - Recovery resolution and request acceptance run serially; late acceptance is
   blocked before a replacement command is allowed.
 - Retries create at most one visible result and one applicable progress event.
@@ -972,7 +973,9 @@ cleaner/clarified work rather than repeatedly rereading the same unusable photo.
 A provider failure never becomes a learner's wrong-answer verdict.
 Advertise retry availability only when the job's retry and call budgets, current
 activity/version, open session and absence of a conflicting operation permit the
-transition. The retry endpoint enforces the same conditions.
+transition. A reading retry also requires an unexpired photo. Tutoring can
+retry from a saved reading after the photo expires. The retry endpoint enforces
+the same conditions.
 
 The [interrupted request diagram](FLOWS.md#interrupted-requests) covers
 receipt recovery. Owned typed and photo requests expose lookup and safe resolution in the
@@ -1110,7 +1113,9 @@ Store normalized photos privately and delete them after processing completes.
 Other photos expire after `PHOTO_RETENTION_HOURS` from submission (1–24 hours,
 default 24). Explain that this limits later visual review. The worker purges
 sessions after `HISTORY_RETENTION_DAYS` since the session's last update
-(1–365 days, default 30). Purge derived progress when its source learner/history
+(1–365 days, default 30). Accepting new work or an explicit retry updates
+the session clock. Duplicate receipts leave it unchanged. Purge derived
+progress when its source learner/history
 is deleted unless the adult has explicitly selected a documented separate
 retention rule. Do not retain “anonymous” copies by default.
 

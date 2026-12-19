@@ -31,6 +31,12 @@ def test_distinct_equations_preserve_operator_and_number_changes() -> None:
     )
 
 
+def test_fractional_constraint_still_identifies_a_copied_equation() -> None:
+    reference = "Solve 3x = 5/2."
+    assert repeated_task(reference, "Practice isolating x in 5 / 2 = 3x and show your work.")
+    assert not repeated_task(reference, "Practice isolating x in 5 / 4 = 3x and show your work.")
+
+
 def test_shared_symbolic_formula_does_not_reject_distinct_numerical_practice() -> None:
     assert not repeated_task(
         "Use F = m * a to find the force when mass is 2 kg and acceleration is 3 m/s².",
@@ -62,6 +68,37 @@ def test_criteria_cannot_disclose_a_new_scalar_answer(criterion: str) -> None:
             concept_focus="Equations",
             success_criteria=[criterion],
         )
+
+
+@pytest.mark.parametrize(
+    "problem,criterion",
+    [
+        ("Solve 3x = 5.", "Explain how you got x = 5/3."),
+        ("Solve 3x = 5.", r"Explain why $x = \frac{5}{3}$."),
+        ("Solve 3x = -5.", "State that x = − 5 / 3."),
+        ("Solve 3x = 5.", "Include $5/3 = x$ in your reasoning."),
+        ("Solve 3x = 15.", "Explain why x = +5."),
+        ("Solve 2x = 1.", "Conclude that x = .5."),
+        ("Solve 2x = 1.", "State that the answer is $.5$."),
+    ],
+)
+def test_criteria_cannot_supply_a_solution_in_alternative_numeric_notation(
+    problem: str, criterion: str
+) -> None:
+    with pytest.raises(ValidationError, match="must not disclose"):
+        ActivityPayload(
+            problem_text=problem,
+            concept_focus="Equations",
+            success_criteria=[criterion],
+        )
+
+
+def test_criteria_can_reuse_a_given_fraction_or_symbolic_expression() -> None:
+    assert ActivityPayload(
+        problem_text="Given 5 / 3 = x, explain how to calculate y.",
+        concept_focus="Substitution",
+        success_criteria=["Substitute x = 5/3 in y = x/2 and show your reasoning."],
+    )
 
 
 def test_criteria_can_refer_to_information_already_in_the_question() -> None:

@@ -7,8 +7,11 @@ or replace rejected model output with authored tutoring.
 import re
 from difflib import SequenceMatcher
 
-_ATOM = r"(?:\d+(?:\.\d+)?[a-z]?|[a-z])"
-_EXPRESSION = rf"-?{_ATOM}(?:\s*[+*/^\-]\s*-?{_ATOM})*"
+_NUMBER = r"(?:\d+(?:\.\d+)?|\.\d+)"
+_SCALAR = re.compile(rf"[+-]?{_NUMBER}(?:/[+-]?{_NUMBER})?")
+_TEX_FRACTION = re.compile(r"\\[dt]?frac\s*\{\s*([+-]?\d+)\s*\}\s*\{\s*([+-]?\d+)\s*\}")
+_ATOM = rf"(?:[+-]\s*)?(?:{_NUMBER}[a-z]?|[a-z])"
+_EXPRESSION = rf"{_ATOM}(?:\s*[+*/^-]\s*{_ATOM})*"
 _EQUATION = re.compile(rf"(?<!\w){_EXPRESSION}\s*=\s*{_EXPRESSION}(?!\w)", re.I)
 _TASK_START = re.compile(
     r"^(?:solve|calculate|find|write|explain|describe|compare|evaluate|simplify|factor|"
@@ -19,25 +22,36 @@ _TASK_START = re.compile(
 
 
 def _math_text(text: str) -> str:
-    return text.casefold().replace("−", "-").replace("×", "*").replace("÷", "/")
+    normalized = text.casefold().replace("−", "-").replace("×", "*").replace("÷", "/")
+    return _TEX_FRACTION.sub(r"\1/\2", normalized)
 
 
 def equations(text: str) -> set[str]:
-    return {re.sub(r"\s+", "", match.group()) for match in _EQUATION.finditer(_math_text(text))}
+    """Keep scalar values on the right so reversing an equality preserves its identity."""
+    result: set[str] = set()
+    if "=" not in text:
+        return result
+    for match in _EQUATION.finditer(_math_text(text)):
+        left, right = re.sub(r"\s+", "", match.group()).split("=")
+        left, right = left.removeprefix("+"), right.removeprefix("+")
+        if _SCALAR.fullmatch(left) and not _SCALAR.fullmatch(right):
+            left, right = right, left
+        result.add(f"{left}={right}")
+    return result
 
 
 def _numerical_constraint(equation: str) -> bool:
     left, right = equation.split("=")
-
-    def scalar(side: str) -> bool:
-        return bool(re.fullmatch(r"-?\d+(?:\.\d+)?", side))
 
     def expression(side: str) -> bool:
         return bool(re.search(r"[+*/^\-]|\d[a-z]", side))
 
     # Single given values, including physical constants, can legitimately recur.
     # Recognise a numerical constraint only with a nontrivial other side.
-    return (scalar(left) and expression(right)) or (scalar(right) and expression(left))
+    return bool(
+        (_SCALAR.fullmatch(left) and expression(right))
+        or (_SCALAR.fullmatch(right) and expression(left))
+    )
 
 
 def repeated_task(reference: str, generated: str) -> bool:
@@ -69,16 +83,15 @@ def repeated_task(reference: str, generated: str) -> bool:
 def answer_disclosing_criterion(problem: str, criterion: str) -> bool:
     """Recognise supplied scalar answers; broader answer leakage needs human review."""
     if re.search(
-        r"\b(?:answer|solution|result)\s*(?:is|=|:)\s*(?:[\"'“‘]\s*)?[+−-]?\d+(?:\.\d+)?",
-        criterion,
-        re.I,
+        rf"\b(?:answer|solution|result)\s*(?:is|=|:)\s*(?:[\"'“‘$]\s*)?[+-]?\s*{_NUMBER}",
+        _math_text(criterion),
     ):
         return True
-    supplied = equations(problem)
-    return any(
-        re.fullmatch(r"[a-z]=-?\d+(?:\.\d+)?", equation) and equation not in supplied
-        for equation in equations(criterion)
-    )
+    for equation in equations(criterion) - equations(problem):
+        left, right = equation.split("=")
+        if re.fullmatch(r"[a-z]", left) and _SCALAR.fullmatch(right):
+            return True
+    return False
 
 
 def required_follow_up(text: str) -> bool:

@@ -116,6 +116,30 @@ export function AdultPanel({
   const refreshSequence = useRef(0);
   const focusSettingsContent = useRef(false);
   const settingsTabs = useRef<Array<HTMLButtonElement | null>>([]);
+  // Keep the server's confirmed activation visible even if the next read fails.
+  const confirmRole = (
+    routes: Schema<"Routes">,
+    stage: keyof Schema<"Routes">,
+  ) => {
+    setProviders((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        routes,
+        providers: current.providers.map((provider) =>
+          provider.id === routes[stage]
+            ? {
+                ...provider,
+                requires_approval: {
+                  ...provider.requires_approval,
+                  [stage]: false,
+                },
+              }
+            : provider,
+        ),
+      };
+    });
+  };
   const refreshProviders = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     let result: Schema<"ProvidersPublic">;
@@ -201,7 +225,7 @@ export function AdultPanel({
                               {provider.adapter === "mock"
                                 ? " · Sample responses only"
                                 : ""}
-                              {provider.requires_approval
+                              {provider.requires_approval[stage]
                                 ? " · Activation needed"
                                 : ""}
                             </span>
@@ -288,11 +312,7 @@ export function AdultPanel({
                 onChanged={refreshProviders}
                 statusStale={loadFailed}
                 onBusyChange={setModelsBusy}
-                onRoutesChanged={(routes) =>
-                  setProviders((current) =>
-                    current ? { ...current, routes } : current,
-                  )
-                }
+                onRoutesChanged={confirmRole}
               />
             </div>
           </div>

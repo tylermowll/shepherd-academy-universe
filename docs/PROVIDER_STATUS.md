@@ -73,9 +73,8 @@ one role from saving a connection to checking permission on a practice call.
    separate from the practice prompt versions.
 4. Review where the tested connection will process data. Check the authorization
    box, then choose **Use as tutor** or **Use as photo reader**. Verify both
-   connections and models in the summary. Each action updates one role's
-   selection and rejects a stale selection for that role. When editing a
-   shared connection, [check its approval scope](#editing-a-selected-connection).
+   connections and models in the summary. Each action approves and selects
+   one role and rejects a stale selection for that role.
    This app-wide selection changes future learner work. Record exact runtime,
    model, configuration and prompt versions, date, sample counts, failures,
    latency, token usage and human review.
@@ -100,20 +99,20 @@ Phones connect only to the app's HTTPS gateway.
 Keys saved in Settings are encrypted in the private SQLite database and never
 returned in responses, errors or learner exports. Edit a connection to keep, replace or
 remove its key. Changing the endpoint cannot silently reuse the old credential.
-Configuration or key changes in Settings invalidate prior tests. Retest each
-intended role, approve the connection and check both selections in **Models**
-before learner use. Saving an unchanged form preserves tests and approval.
+Configuration or key changes in Settings invalidate prior tests and approvals.
+Retest and reactivate each intended role, then check both selections in
+**Models**. Saving an unchanged form preserves tests and approvals.
 If the deployment secret changes, replace unreadable keys in Settings and retest.
 Keep the secret separate from the database backup (D010).
 
-**Shared connection limitation.** Tests and route selections are per role,
-but the [activation handler](../apps/api/src/math_tutor/api/providers.py)
-stores approval on the connection. If both roles already use the same edited
-connection, reactivating either one can resume **both** once their respective
-tests pass. This falls short of the
-[per-role approval requirement](SPECIFICATION.md#primary-screens).
-If the changed model should receive only one kind of work, move the other
-role to a different approved connection before reactivation.
+If both roles use the edited connection, the app keeps both selections but
+blocks each role until you activate it. For example, choosing **Use as tutor**
+leaves the photo reader blocked even if it passed its test. Choose **Use as
+photo reader** to approve it separately.
+
+Upgrades preserve saved approvals. Earlier versions recorded a single approval
+for a shared connection. If you edited one in an earlier version, check both
+roles in **Current models** before sending learner work.
 
 ### Limits and diagnostics
 
@@ -187,9 +186,9 @@ The lower-level math/vision evaluator remains an
 reading/feedback schemas with `adapter-diagnostic-v2` prompts, independent of the
 application's teaching context. `make eval-live PROVIDER=YOUR_CONFIGURED_ID`
 permits at most three synthetic text calls. The vision CLI permits 1–30 rendered
-image calls and has a [PNG/JPEG mismatch](TUTOR_EVALUATION.md#adapter-diagnostic)
-for Chat Completions and Bedrock. Its reports require human review and do not
-establish teaching or handwriting quality.
+image calls and converts the PNG fixtures to JPEG using the same processing as
+photo uploads. Its reports require human review and do not establish teaching
+or handwriting quality.
 
 The browser-model prototype is not exposed in the current app. Its modules and
 runtime/model hashes remain under `apps/web/src`, including

@@ -11,7 +11,7 @@ from httpx2 import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from test_tutoring import activity, latest, tutor_session
+from test_tutoring import activity, install_tutor, latest, tutor_session
 from test_workflows import adult as adult
 from test_workflows import anyio_backend as anyio_backend
 from test_workflows import client, learner_ids, photo_bytes, sign_in_learner, signed_in_id
@@ -117,6 +117,92 @@ async def test_resolution_blocks_a_delayed_command(
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(CancelledTutorRequest)) == 1
         assert db.scalar(select(Submission).where(Submission.request_key == key)) is None
+
+
+@pytest.mark.anyio
+async def test_learner_key_cannot_identify_another_session_activity_or_submission(
+    student: AsyncClient, engine: Engine
+) -> None:
+    learner = await signed_in_id(student)
+    sessions = "/api/v1/tutor/sessions"
+    body = {"learner_id": learner, "topic": "First topic"}
+    session_key = {"Idempotency-Key": str(uuid4())}
+    first = (await student.post(sessions, json=body, headers=session_key)).json()
+    second = await tutor_session(student)
+    activity_key = {"Idempotency-Key": str(uuid4())}
+    start = f"{sessions}/{first['id']}/activities"
+    another = f"{sessions}/{second['id']}/activities"
+    created = await student.post(start, json={"source": "topic"}, headers=activity_key)
+    assert created.status_code == 201
+    assert worker.run_once(engine)
+    problem = await latest(student, first)
+    submit = f"/api/v1/problems/{problem['id']}/submissions"
+    answer = {"version": problem["version"], "text": "Compare the observations."}
+    for key in (session_key, activity_key):
+        assert (await student.post(submit, json=answer, headers=key)).status_code == 409
+        assert (
+            await student.post(another, json={"source": "topic"}, headers=key)
+        ).status_code == 409
+    assert (await student.post(sessions, json=body, headers=activity_key)).status_code == 409
+    photo = f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}"
+    assert (
+        await student.post(photo, content=photo_bytes(), headers=activity_key)
+    ).status_code == 409
+    work_key = {"Idempotency-Key": str(uuid4())}
+    assert (await student.post(submit, json=answer, headers=work_key)).status_code == 202
+    assert (await student.post(sessions, json=body, headers=work_key)).status_code == 409
+    assert (
+        await student.post(another, json={"source": "topic"}, headers=work_key)
+    ).status_code == 409
+    assert (await student.post(start, json={"source": "topic"}, headers=activity_key)).json()[
+        "id"
+    ] == problem["id"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("source", ["topic", "reference_photo"])
+async def test_activity_prefix_does_not_hide_learner_work_from_recovery_or_discussion(
+    student: AsyncClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    requests = install_tutor(monkeypatch)
+    session = await tutor_session(student)
+    problem = await activity(student, session, source=source)
+    if source == "reference_photo":
+        photo = await student.post(
+            f"/api/v1/problems/{problem['id']}/photos?version={problem['version']}",
+            content=photo_bytes(),
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert photo.status_code == 202
+        assert worker.run_once(engine)
+    assert worker.run_once(engine)
+    problem = await latest(student, session)
+    path = f"/api/v1/problems/{problem['id']}/submissions"
+    # Photo-based activities have no separate internal generation key.
+    key = f"activity:{problem['id']}" if source == "reference_photo" else "activity:my-first-draft"
+    text = "I would record changes in leaf color."
+    sent = await student.post(
+        path,
+        json={"version": problem["version"], "kind": "hint", "text": text},
+        headers={"Idempotency-Key": key},
+    )
+    assert sent.status_code == 202
+    assert sent.json()["kind"] == "hint"
+    receipt = await student.post(
+        f"/api/v1/tutor/request-receipts/{key}/resolve", json={"learner_id": session["learner_id"]}
+    )
+    assert receipt.json()["status"] == "accepted"
+    assert receipt.json()["receipt"]["submission_id"] == sent.json()["id"]
+    assert worker.run_once(engine)
+    problem = await latest(student, session)
+    follow_up = await student.post(
+        path,
+        json={"version": problem["version"], "text": "What else would help?"},
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert follow_up.status_code == 202
+    assert worker.run_once(engine)
+    assert any(text in message.content for message in requests[-1].ordered_messages)
 
 
 @pytest.mark.anyio

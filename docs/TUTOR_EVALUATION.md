@@ -113,12 +113,10 @@ sends at most three synthetic math concept questions and writes
 `evals/reports/live-synthetic.json`. The vision diagnostic accepts a 1–30 call
 budget and starts at fixture 1.
 
-**Vision diagnostic limitation.** [The evaluator](../apps/api/src/math_tutor/evaluation.py)
-passes the original PNG bytes to [the adapters](../apps/api/src/math_tutor/adapters/providers/transports.py).
-Chat Completions and Bedrock label those bytes as JPEG. A provider may reject
-the format before attempting to read the image. The app and its **Test photo
-reader** action normalize images to JPEG first. Use those paths to check the
-actual upload format.
+In mock and live runs, [the evaluator](../apps/api/src/math_tutor/evaluation.py)
+converts each PNG fixture to JPEG before passing it to the adapter. It uses
+the same [image processing](../apps/api/src/math_tutor/adapters/images.py)
+as photo uploads and **Test photo reader**.
 
 ```bash
 uv run --locked --no-env-file \

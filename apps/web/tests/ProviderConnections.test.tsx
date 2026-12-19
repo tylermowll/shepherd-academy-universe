@@ -26,7 +26,7 @@ const saved: Schema<"ProviderPublic"> = {
   managed: true,
   key_configured: true,
   key_needs_replacement: false,
-  requires_approval: false,
+  requires_approval: { tutor: false, vision: false },
   eligibility_record: "Operator reviewed model terms.",
   configured_context_limit: 32768,
   configured_output_limit: 16384,
@@ -714,7 +714,7 @@ describe("adult connection setup", () => {
       ...saved,
       tutor_probed: false,
       vision_probed: false,
-      requires_approval: true,
+      requires_approval: { tutor: true, vision: true },
     };
     const view = show({ ...configuration, providers: [pending] });
     expect(
@@ -801,7 +801,7 @@ describe("adult connection setup", () => {
             ...saved,
             tutor_probed: role === "tutor",
             vision_probed: role === "photo reader",
-            requires_approval: true,
+            requires_approval: { tutor: true, vision: true },
           },
         ],
       });

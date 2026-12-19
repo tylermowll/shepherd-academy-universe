@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from math_tutor.adapters.images import normalize
 from math_tutor.adapters.providers.config import Configuration, Routes, route
 from math_tutor.adapters.providers.contracts import (
     FeedbackPayload,
@@ -56,7 +57,7 @@ def run(fixtures: Path) -> dict[str, object]:
                 ordered_messages=[
                     Message(role="user", content="Interpret this synthetic fixture.")
                 ],
-                private_image_bytes=(fixtures.parent / case["file"]).read_bytes(),
+                private_image_bytes=normalize((fixtures.parent / case["file"]).read_bytes()),
                 response_schema=ReadingPayload.model_json_schema(),
             ),
         )
@@ -139,7 +140,7 @@ def main() -> None:
                         role="user", content=case.get("question", "Interpret this synthetic work.")
                     )
                 ],
-                private_image_bytes=(args.fixtures.parent / case["file"]).read_bytes()
+                private_image_bytes=normalize((args.fixtures.parent / case["file"]).read_bytes())
                 if vision
                 else None,
                 response_schema=(ReadingPayload if vision else FeedbackPayload).model_json_schema(),

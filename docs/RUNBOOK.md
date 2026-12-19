@@ -272,7 +272,9 @@ reading. After a crash or storage failure, a saved reference lets the worker
 retry deletion. Photos with rejected readings, failed jobs or unfinished
 processing expire 24 hours after submission by default. `PHOTO_RETENTION_HOURS`
 accepts 1–24. History expires 30 days after a session's last update by default.
-`HISTORY_RETENTION_DAYS` accepts 1–365.
+`HISTORY_RETENTION_DAYS` accepts 1–365. Accepting new work or an explicit
+retry restarts the session's retention period. Looking up or replaying a
+receipt leaves that period unchanged. Photo expiry still runs from submission.
 
 The worker checks for a due sweep between jobs, normally every 60 seconds.
 Long jobs and downtime can delay physical cleanup. The image API rejects
@@ -356,7 +358,7 @@ the database archive. Operator environment/YAML, certificates, and the deploymen
 session secret are **not** included. Recover those separately from your secret
 manager. Saved API keys require the original session secret for decryption; if
 you rotate it, replace the affected keys in administrator **Settings** and retest
-connections.
+connections. Key changes reset [approval for each role](PROVIDER_STATUS.md#editing-a-selected-connection).
 Encryption does not protect against someone who has both the database and that
 secret. Restore writes `math_tutor.sqlite3` and `deletions.jsonl` into the new
 output directory and includes `objects/` when the archive contains photos.

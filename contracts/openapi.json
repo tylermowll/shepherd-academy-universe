@@ -1642,9 +1642,7 @@
             "type": "array"
           },
           "requires_approval": {
-            "default": false,
-            "title": "Requires Approval",
-            "type": "boolean"
+            "$ref": "#/components/schemas/RoleApprovalsRequired"
           },
           "structured_output_mode": {
             "default": "native",
@@ -1673,7 +1671,8 @@
           "audience",
           "image_input",
           "tutor_probed",
-          "vision_probed"
+          "vision_probed",
+          "requires_approval"
         ],
         "title": "ProviderPublic",
         "type": "object"
@@ -1920,6 +1919,24 @@
           "text"
         ],
         "title": "ReferenceMaterialPublic",
+        "type": "object"
+      },
+      "RoleApprovalsRequired": {
+        "properties": {
+          "tutor": {
+            "title": "Tutor",
+            "type": "boolean"
+          },
+          "vision": {
+            "title": "Vision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tutor",
+          "vision"
+        ],
+        "title": "RoleApprovalsRequired",
         "type": "object"
       },
       "Routes": {

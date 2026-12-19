@@ -108,10 +108,9 @@ Sign in as administrator and open **Settings**:
    Check both selections in **Current models**. If someone changed the
    selection for that role, refresh the status before trying again.
 
-**Shared connections need extra care.** If you edit a connection already
-selected for both roles and retest both, activating one role can re-enable
-the other. Use separate connections when the roles need independent approval.
-See [editing a selected connection](docs/PROVIDER_STATUS.md#editing-a-selected-connection).
+If you [edit a connection](docs/PROVIDER_STATUS.md#editing-a-selected-connection)
+used for both roles, retest and reactivate each role you want to keep using.
+Activating one role leaves the other blocked until you approve it.
 
 The default mock supplies labeled sample responses and cannot provide real
 teaching or general handwriting recognition. An unavailable model produces a

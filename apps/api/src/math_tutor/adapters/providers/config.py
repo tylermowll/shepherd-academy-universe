@@ -43,12 +43,17 @@ class ProviderConfig(BaseModel):
     api_key_secret: SecretStr | None = Field(default=None, exclude=True, repr=False)
     credential_unavailable: bool = Field(default=False, exclude=True, repr=False)
     credential_revision: str = ""
-    requires_approval: bool = False
+    # True blocks both roles, False blocks neither. A single remaining role
+    # is stored by name so reactivating its counterpart cannot approve it.
+    requires_approval: bool | Literal["tutor", "vision"] = False
     region: str | None = None
     data_boundary: Literal["synthetic", "local_network", "cloud"] = "local_network"
     audience: Literal["adult_only", "mixed"] = "adult_only"
     eligibility_record: str = Field(default="", max_length=500)
     capabilities: Capabilities = Field(default_factory=Capabilities)
+
+    def needs_approval(self, stage: Literal["tutor", "vision"]) -> bool:
+        return self.requires_approval is True or self.requires_approval == stage
 
     @model_validator(mode="after")
     def validate_route(self) -> ProviderConfig:
@@ -154,7 +159,7 @@ def route(
             "route_disabled",
             safe_message="The configured route is disabled. Ask an adult to configure it.",
         )
-    if require_approval and provider.requires_approval:
+    if require_approval and provider.needs_approval(stage):
         raise ProviderError(
             "approval_required",
             safe_message="The AI connection has not been activated. Ask your administrator to open Models in Settings, test the connection, then choose Use as tutor or Use as photo reader.",

@@ -54,12 +54,9 @@ The receipt omits the text, interpretation and feedback. The link never grants
 account or history access.
 
 **Shared provider approval.** Live capability tests are per role and expire after
-seven days. A browser-managed connection has one approval flag. If both
-roles already use that connection, editing it and retesting both roles can
-make both available after activating just one. This falls short of the
-[independent role authorization requirement](SPECIFICATION.md#3-learner-experience-and-customization).
-See the [verified limitation](SPECIFICATION.md#capability-and-policy-routing)
-and [connection setup](PROVIDER_STATUS.md#editing-a-selected-connection).
+seven days. [Changing a saved connection](PROVIDER_STATUS.md#editing-a-selected-connection)
+invalidates its tests and approvals. The server checks [each role's approval](SPECIFICATION.md#capability-and-policy-routing)
+independently, including when the tutor and photo reader share a connection.
 
 Host files use private permissions and should reside on an encrypted local
 volume. The three-character password minimum favors convenience and does not
